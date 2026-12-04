@@ -8,10 +8,10 @@ import { getAdminSql } from '../support/harness';
 import { testAppPassword } from '../support/env';
 
 describe('migration', () => {
-  test('accounts.roles 的 CHECK 與 ROLES 常數是同一組值', async () => {
+  test.each(['accounts', 'account_invitations'])('%s.roles 的 CHECK 與 ROLES 常數是同一組值', async (table) => {
     const [row] = await getAdminSql()`
       SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint
-      WHERE conrelid = 'accounts'::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%roles%'`;
+      WHERE conrelid = ${table}::regclass AND contype = 'c' AND pg_get_constraintdef(oid) LIKE '%roles%'`;
     const allowed = [...(row.def as string).matchAll(/'(\w+)'::text/g)].map((m) => m[1]);
     expect(allowed.sort()).toEqual([...ROLES].sort());
   });

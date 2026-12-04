@@ -1,9 +1,10 @@
 import type { Clock } from '../../clock';
-import type { Sql } from '../../db/client';
+import type { Sql, Tx } from '../../db/client';
 import { withProvider } from '../../db/tenant';
 import { verifyAgainstDummy, verifyPassword } from './password';
 import {
   deleteSession,
+  deleteSessionsOfAccount,
   findLoginCandidate,
   insertSession,
   loadIdentity,
@@ -63,6 +64,11 @@ export async function authenticate(
   if (!session) return null;
   const identity = await withProvider(deps.sql, session.providerId, (tx) => loadIdentity(tx, session.accountId));
   return identity ? { ...identity, providerId: session.providerId } : null;
+}
+
+/** 停用帳號時讓它所有登入立即失效；必須在 withProvider 交易內呼叫。 */
+export function revokeSessionsOfAccount(tx: Tx, accountId: string): Promise<void> {
+  return deleteSessionsOfAccount(tx, accountId);
 }
 
 export async function logout(deps: AuthDeps, token: string): Promise<void> {

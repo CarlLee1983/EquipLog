@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import type { Clock } from './clock';
 import type { Sql } from './db/client';
+import { accountRoutes } from './modules/accounts/routes';
 import { authRoutes } from './modules/auth/routes';
+import { auditRoutes } from './modules/audit/routes';
 import { providerRoutes } from './modules/providers/routes';
 
 export interface AppDeps {
@@ -19,6 +21,8 @@ export function createApp({ sql, clock, config }: AppDeps) {
   // 新模組在這裡加一行 app.route，不要重排既有行。
   app.route('/api/auth', authRoutes({ ...authDeps, secureCookie: config.secureCookie }));
   app.route('/api/providers', providerRoutes(authDeps));
+  app.route('/api/accounts', accountRoutes(authDeps));
+  app.route('/api/operation-log', auditRoutes(authDeps));
 
   return app;
 }

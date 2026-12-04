@@ -55,8 +55,15 @@ SELECT app_enable_provider_rls('visits');   -- 啟用 RLS、建立隔離 policy�
 
 - 每張屬於維保商的表都要有 `provider_id uuid NOT NULL REFERENCES providers(id)` 並呼叫 `app_enable_provider_rls`；`test/db/rls.test.ts` 的防呆測試會掃描所有有 provider_id 欄位的表，沒啟用 RLS 就失敗。
 - 程式端一律透過 `withProvider(sql, providerId, async (tx) => ...)` 讀寫，查詢**不要**加 `WHERE provider_id = ...` 當隔離手段（寫入時要填 provider_id，WITH CHECK 會擋填錯的）。
-- app 連線角色是 `equiplog_app`：非擁有者、非 BYPASSRLS、無 DDL 權限。登入前不知道維保商的查詢，只能走 `SECURITY DEFINER` 函式（目前只有 `app_find_login_account`、`app_resolve_session`），新增這類函式要有明確理由。
+- app 連線角色是 `equiplog_app`：非擁有者、非 BYPASSRLS、無 DDL 權限。登入前不知道維保商的查詢，只能走 `SECURITY DEFINER` 函式（目前只有 `app_find_login_account`、`app_resolve_session`、`app_find_invitation`），新增這類函式要有明確理由。
 - 外部身分（unique email 等）若需要全系統唯一，用表上的 UNIQUE 約束，不要靠跨維保商查詢。
+
+## 權限檢查與操作紀錄
+
+- 路由需要角色時：`app.get('/', requireAuth(deps), requireRole('counter'), handler)`；帳號沒有任一允許的角色回 403 `forbidden`。**負責人通過所有 `requireRole`**（GLOSSARY「負責人」擁有全部權限），所以不必列出；`requireRole()` 不帶角色即負責人專用。純函式版本是 `auth/roles.ts` 的 `hasAnyRole`。
+- 敏感動作（金額、授權、簽收後內容、合約、帳號）在**同一個 `withProvider` 交易內**呼叫 `audit/service.ts` 的 `recordOperation(tx, clock, { providerId, actorAccountId, action, targetType, targetId, before, after })`；變更回滾紀錄也回滾。`action` 用 `<領域>.<動作>`（如 `account.roles_changed`），`before`/`after` 是物件或 null。
+- `operation_log` 只增不刪：app 角色沒有 UPDATE/DELETE 權限，trigger 連擁有者也擋；API 只有 `GET /api/operation-log`（負責人）。不要為了「更正」去改它，要更正就再寫一筆。
+- 停用的帳號（`accounts.disabled_at` 有值）不能登入、既有 session 立即失效；新增查 accounts 的 SECURITY DEFINER 函式時要一併排除。
 
 ## 測試輔助
 
@@ -110,7 +117,8 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | 改動 | 跑 |
 | --- | --- |
 | `apps/api/migrations`、`src/db` | `bun run test`（尤其 `test/db/rls.test.ts`、`test/db/migrations.test.ts`） |
-| `modules/auth`、`modules/providers` | `bun run test`（`auth.test.ts`、`providers.test.ts`） |
+| `modules/auth`、`modules/providers` | `bun run test`（`auth.test.ts`、`roles.test.ts`、`providers.test.ts`） |
+| `modules/accounts`、`modules/audit` | `bun run test`（`accounts.test.ts`、`audit.test.ts`，另跑 `test/db/migrations.test.ts`） |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
