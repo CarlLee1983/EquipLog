@@ -51,7 +51,7 @@ export async function insertCategory(tx: Tx, category: { providerId: string; nam
 }
 
 export async function listCategories(tx: Tx): Promise<CategoryRow[]> {
-  const rows = await tx`SELECT id, name, created_at FROM equipment_categories ORDER BY created_at, name`;
+  const rows = await tx`SELECT id, name, created_at FROM equipment_categories ORDER BY seq`;
   return rows.map(toCategory);
 }
 
@@ -97,7 +97,7 @@ export async function listEquipment(tx: Tx, siteId?: string): Promise<EquipmentR
            to_char(warranty_expires_on, 'YYYY-MM-DD') AS warranty_expires_on, photo_file_id, created_at
     FROM equipment
     WHERE (${siteId ?? null}::uuid IS NULL OR site_id = ${siteId ?? null})
-    ORDER BY created_at, id`;
+    ORDER BY seq`;
   return rows.map(toEquipment);
 }
 
@@ -131,7 +131,7 @@ export async function findSameBrandModel(tx: Tx, equipment: EquipmentRow): Promi
     SELECT id FROM equipment
     WHERE site_id = ${equipment.siteId} AND lower(brand) = lower(${equipment.brand}) AND lower(model) = lower(${equipment.model})
       AND id <> ${equipment.id}
-    ORDER BY id`;
+    ORDER BY seq`;
   return rows.map((row: { id: string }) => row.id);
 }
 
@@ -140,6 +140,6 @@ export async function findSameSerial(tx: Tx, equipment: EquipmentRow): Promise<s
   if (equipment.serialNumber === null) return [];
   const rows = await tx`
     SELECT id FROM equipment WHERE lower(serial_number) = lower(${equipment.serialNumber}) AND id <> ${equipment.id}
-    ORDER BY id`;
+    ORDER BY seq`;
   return rows.map((row: { id: string }) => row.id);
 }
