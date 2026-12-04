@@ -22,6 +22,7 @@ import {
   type TemplateVersion,
 } from './repository';
 
+export { reassignScheduleEquipment } from './repository';
 export type { ItemType, ScheduleRow, TemplateItem, TemplateRow, TemplateVersion } from './repository';
 
 export type MaintenanceErrorCode =

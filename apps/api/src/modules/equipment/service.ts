@@ -13,8 +13,10 @@ import {
   findSameSerial,
   insertCategory,
   insertEquipment,
+  insertLocation,
   listCategories,
   listEquipment,
+  listLocations,
   lockCategory,
   lockEquipment,
   updateCategoryName,
@@ -22,10 +24,11 @@ import {
   type CategoryRow,
   type EquipmentFields,
   type EquipmentRow,
+  type LocationRow,
 } from './repository';
 
 export { findEquipment, listEquipmentCustomerIds } from './repository';
-export type { CategoryRow, EquipmentFields, EquipmentRow } from './repository';
+export type { CategoryRow, EquipmentFields, EquipmentRow, LocationRow } from './repository';
 export { renderStickerSheet } from './sticker';
 
 export type EquipmentErrorCode =
@@ -34,7 +37,11 @@ export type EquipmentErrorCode =
   | 'category_not_found'
   | 'photo_not_found'
   | 'category_name_taken'
-  | 'category_in_use';
+  | 'category_in_use'
+  | 'same_site'
+  | 'same_equipment'
+  | 'merge_coverage_conflict'
+  | 'merge_labor_overflow';
 
 export class EquipmentError extends Error {
   constructor(readonly code: EquipmentErrorCode) {
@@ -49,7 +56,7 @@ export type DuplicateWarning = { code: 'duplicate_brand_model' | 'duplicate_seri
 
 const sameFields = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
 
-const fieldsOf = (e: EquipmentFields): EquipmentFields => ({
+export const fieldsOf = (e: EquipmentFields): EquipmentFields => ({
   categoryId: e.categoryId,
   brand: e.brand,
   model: e.model,
@@ -171,6 +178,7 @@ export async function createEquipment(
     await assertReferences(tx, input);
     const id = await insertEquipment(tx, { ...input, providerId: actor.providerId, createdAt: deps.clock.now() });
     const equipment = (await findEquipment(tx, id))!;
+    await insertLocation(tx, { providerId: actor.providerId, equipmentId: id, siteId: input.siteId, startedAt: equipment.createdAt });
     await recordOperation(tx, deps.clock, {
       providerId: actor.providerId,
       actorAccountId: actor.accountId,
@@ -193,6 +201,14 @@ export function getEquipment(deps: Deps, providerId: string, id: string): Promis
     const equipment = await findEquipment(tx, id);
     if (!equipment) throw new EquipmentError('equipment_not_found');
     return equipment;
+  });
+}
+
+/** 設備在各據點的期間（搬店歷程），依發生順序。 */
+export function listEquipmentLocations(deps: Deps, providerId: string, id: string): Promise<LocationRow[]> {
+  return withProvider(deps.sql, providerId, async (tx) => {
+    if (!(await findEquipment(tx, id))) throw new EquipmentError('equipment_not_found');
+    return listLocations(tx, id);
   });
 }
 

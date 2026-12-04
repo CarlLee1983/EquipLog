@@ -19,7 +19,10 @@ import { resumeOnVisit } from '../work-orders/lifecycle';
 import { technicianViews, toViews, type VisitTechnician, type VisitView } from './content';
 import {
   crewOf,
+  findInspectionByRequest,
+  findPartByRequest,
   findVisit,
+  findVisitByRequest,
   insertCrew,
   insertInspection,
   insertPart,
@@ -45,7 +48,8 @@ export type VisitErrorCode =
   | 'photo_not_found'
   | 'invalid_period'
   | 'invalid_crew'
-  | 'labor_not_in_crew';
+  | 'labor_not_in_crew'
+  | 'request_reused';
 
 export class VisitError extends Error {
   constructor(readonly code: VisitErrorCode) {
@@ -56,9 +60,23 @@ export class VisitError extends Error {
 type Deps = Pick<AuthDeps, 'sql' | 'clock'>;
 type Actor = { providerId: string; accountId: string };
 
+export { reassignEquipment as reassignVisitEquipment } from './repository';
 export type { InspectionRow, LaborRow, PartRow, VisitRow } from './repository';
 
 const unique = <T>(values: T[]): T[] => [...new Set(values)];
+
+/** 新增類寫入的結果；created 為 false 表示這個請求識別碼先前已寫入過，回的是原紀錄。 */
+export interface Written<T> {
+  record: T;
+  created: boolean;
+}
+
+/** 請求識別碼只能對應同一個目標；拿去對別的工單或到場就是用錯，不回別人的紀錄。 */
+function replayOf<T>(existing: T | null, sameTarget: (row: T) => boolean): Written<T> | null {
+  if (!existing) return null;
+  if (!sameTarget(existing)) throw new VisitError('request_reused');
+  return { record: existing, created: false };
+}
 
 async function accountNames(deps: Deps, providerId: string): Promise<Map<string, string>> {
   return new Map((await listProviderAccounts(deps, providerId)).map((account) => [account.id, account.name]));
@@ -88,15 +106,24 @@ export interface CreateVisitInput {
   /** 省略即記錄者本人。 */
   leadTechnicianId: string | null;
   assistantTechnicianIds: string[];
+  /** 離線重送的冪等鍵：同記錄者、同識別碼只會有一筆，重送回原結果（即使工單之後已結案）。 */
+  clientRequestId: string | null;
 }
 
 /** 主責與協助都必須是這張工單被指派的技師；記錄者本人須被指派（不然 not_assigned）。 */
-export async function createVisit(deps: Deps, actor: Actor, workOrderId: string, input: CreateVisitInput): Promise<VisitView> {
+export async function createVisit(deps: Deps, actor: Actor, workOrderId: string, input: CreateVisitInput): Promise<Written<VisitView>> {
   if (input.endedAt !== null && input.endedAt < input.startedAt) throw new VisitError('invalid_period');
   const lead = input.leadTechnicianId ?? actor.accountId;
   const assistants = unique(input.assistantTechnicianIds).filter((id) => id !== lead);
   const names = await accountNames(deps, actor.providerId);
   return withProvider(deps.sql, actor.providerId, async (tx) => {
+    const earlier = async (): Promise<Written<VisitView> | null> => {
+      if (input.clientRequestId === null) return null;
+      const hit = replayOf(await findVisitByRequest(tx, actor.accountId, input.clientRequestId), (row) => row.workOrderId === workOrderId);
+      return hit && { record: await viewOf(tx, hit.record.id, names), created: false };
+    };
+    const replayed = await earlier();
+    if (replayed) return replayed;
     const workOrder = await lockWorkOrderForVisit(tx, actor.accountId, workOrderId);
     await resumeOnVisit(tx, deps.clock, actor, workOrder);
     const assigned = new Set(await assignedAccountIds(tx, workOrderId));
@@ -106,15 +133,18 @@ export async function createVisit(deps: Deps, actor: Actor, workOrderId: string,
       workOrderId,
       startedAt: input.startedAt,
       endedAt: input.endedAt,
+      clientRequestId: input.clientRequestId,
       createdBy: actor.accountId,
       createdAt: deps.clock.now(),
     });
+    // 同一識別碼的另一個請求搶先寫入並提交：回它的結果。
+    if (!visit) return (await earlier())!;
     await insertCrew(tx, actor.providerId, visit.id, [
       { accountId: lead, role: 'lead' },
       ...assistants.map((accountId): CrewRow => ({ accountId, role: 'assistant' })),
     ]);
     await refreshAfterEdit(tx, deps.clock, actor, workOrder);
-    return viewOf(tx, visit.id, names);
+    return { record: await viewOf(tx, visit.id, names), created: true };
   });
 }
 
@@ -143,12 +173,19 @@ export interface InspectionInput {
   equipmentId: string;
   observation: string;
   photoFileIds: string[];
+  clientRequestId: string | null;
 }
 
-export function addInspection(deps: Deps, actor: Actor, visitId: string, input: InspectionInput): Promise<InspectionRow> {
+export function addInspection(deps: Deps, actor: Actor, visitId: string, input: InspectionInput): Promise<Written<InspectionRow>> {
   const photoFileIds = unique(input.photoFileIds);
   return withProvider(deps.sql, actor.providerId, async (tx) => {
     const visit = await loadVisit(tx, visitId);
+    const earlier = async () =>
+      input.clientRequestId === null
+        ? null
+        : replayOf(await findInspectionByRequest(tx, actor.accountId, input.clientRequestId), (row) => row.visitId === visitId);
+    const replayed = await earlier();
+    if (replayed) return replayed;
     const workOrder = await lockWorkOrderForVisit(tx, actor.accountId, visit.workOrderId);
     await assertEquipmentAtSite(tx, workOrder.siteId, input.equipmentId);
     for (const fileId of photoFileIds) {
@@ -160,11 +197,13 @@ export function addInspection(deps: Deps, actor: Actor, visitId: string, input: 
       equipmentId: input.equipmentId,
       observation: input.observation,
       photoFileIds,
+      clientRequestId: input.clientRequestId,
       createdBy: actor.accountId,
       createdAt: deps.clock.now(),
     });
+    if (!inspection) return (await earlier())!;
     await refreshAfterEdit(tx, deps.clock, actor, workOrder);
-    return inspection;
+    return { record: inspection, created: true };
   });
 }
 
@@ -173,16 +212,24 @@ export interface PartInput {
   name: string;
   quantity: number;
   unit: string | null;
+  clientRequestId: string | null;
 }
 
-export function addPart(deps: Deps, actor: Actor, visitId: string, input: PartInput): Promise<PartRow> {
+export function addPart(deps: Deps, actor: Actor, visitId: string, input: PartInput): Promise<Written<PartRow>> {
   return withProvider(deps.sql, actor.providerId, async (tx) => {
     const visit = await loadVisit(tx, visitId);
+    const earlier = async () =>
+      input.clientRequestId === null
+        ? null
+        : replayOf(await findPartByRequest(tx, actor.accountId, input.clientRequestId), (row) => row.visitId === visitId);
+    const replayed = await earlier();
+    if (replayed) return replayed;
     const workOrder = await lockWorkOrderForVisit(tx, actor.accountId, visit.workOrderId);
     await assertEquipmentAtSite(tx, workOrder.siteId, input.equipmentId);
     const part = await insertPart(tx, { providerId: actor.providerId, visitId, ...input, createdBy: actor.accountId, createdAt: deps.clock.now() });
+    if (!part) return (await earlier())!;
     await refreshAfterEdit(tx, deps.clock, actor, workOrder);
-    return part;
+    return { record: part, created: true };
   });
 }
 

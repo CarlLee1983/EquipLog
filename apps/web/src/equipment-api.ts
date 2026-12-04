@@ -59,6 +59,28 @@ export async function patchEquipment(id: string, body: Record<string, unknown>):
   return (await (await ok(await send('PATCH', `/api/equipment/${id}`, body))).json()).warnings;
 }
 
+export interface EquipmentLocation {
+  siteId: string;
+  siteName: string;
+  siteAddress: string;
+  startedAt: string;
+  endedAt: string | null;
+}
+
+export async function fetchLocations(id: string): Promise<EquipmentLocation[]> {
+  return (await (await ok(await send('GET', `/api/equipment/${id}/locations`))).json()).locations;
+}
+
+/** 搬到另一個據點：舊期間結束、新期間開始，店內位置清空、別名保留。 */
+export async function moveEquipment(id: string, siteId: string): Promise<void> {
+  await ok(await send('POST', `/api/equipment/${id}/move`, { siteId }));
+}
+
+/** 保留 keepId，把 duplicateId 的工單歷程併進來；被合併的設備之後不再存在。 */
+export async function mergeEquipment(keepId: string, duplicateId: string): Promise<void> {
+  await ok(await send('POST', `/api/equipment/${keepId}/merge`, { duplicateId }));
+}
+
 /** 先產生檔案 ID 再上傳，重送同一個 ID 不會產生第二份。回檔案 ID。 */
 export async function uploadPhoto(file: File): Promise<string> {
   const id = crypto.randomUUID();

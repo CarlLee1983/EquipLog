@@ -97,15 +97,22 @@ async function withPhotos(tx: Tx, rows: Record<string, any>[]): Promise<Inspecti
   return rows.map((row) => toInspection(row, byInspection.get(row.id) ?? []));
 }
 
+/** 請求識別碼已用過（同記錄者）時不插入、回 null，呼叫端改讀原本那一列。 */
 export async function insertVisit(
   tx: Tx,
-  v: { providerId: string; workOrderId: string; startedAt: Date; endedAt: Date | null; createdBy: string; createdAt: Date },
-): Promise<VisitRow> {
+  v: { providerId: string; workOrderId: string; startedAt: Date; endedAt: Date | null; clientRequestId: string | null; createdBy: string; createdAt: Date },
+): Promise<VisitRow | null> {
   const [row] = await tx`
-    INSERT INTO visits (provider_id, work_order_id, started_at, ended_at, created_by, created_at)
-    VALUES (${v.providerId}, ${v.workOrderId}, ${v.startedAt}, ${v.endedAt}, ${v.createdBy}, ${v.createdAt})
+    INSERT INTO visits (provider_id, work_order_id, started_at, ended_at, client_request_id, created_by, created_at)
+    VALUES (${v.providerId}, ${v.workOrderId}, ${v.startedAt}, ${v.endedAt}, ${v.clientRequestId}, ${v.createdBy}, ${v.createdAt})
+    ON CONFLICT (provider_id, created_by, client_request_id) DO NOTHING
     RETURNING *`;
-  return toVisit(row);
+  return row ? toVisit(row) : null;
+}
+
+export async function findVisitByRequest(tx: Tx, accountId: string, clientRequestId: string): Promise<VisitRow | null> {
+  const [row] = await tx`SELECT * FROM visits WHERE created_by = ${accountId} AND client_request_id = ${clientRequestId}`;
+  return row ? toVisit(row) : null;
 }
 
 export async function insertCrew(tx: Tx, providerId: string, visitId: string, crew: CrewRow[]): Promise<void> {
@@ -147,12 +154,23 @@ export async function crewOf(tx: Tx, visitIds: string[]): Promise<Map<string, Cr
 
 export async function insertInspection(
   tx: Tx,
-  i: { providerId: string; visitId: string; equipmentId: string; observation: string; photoFileIds: string[]; createdBy: string; createdAt: Date },
-): Promise<InspectionRow> {
+  i: {
+    providerId: string;
+    visitId: string;
+    equipmentId: string;
+    observation: string;
+    photoFileIds: string[];
+    clientRequestId: string | null;
+    createdBy: string;
+    createdAt: Date;
+  },
+): Promise<InspectionRow | null> {
   const [row] = await tx`
-    INSERT INTO visit_inspections (provider_id, visit_id, equipment_id, observation, created_by, created_at)
-    VALUES (${i.providerId}, ${i.visitId}, ${i.equipmentId}, ${i.observation}, ${i.createdBy}, ${i.createdAt})
+    INSERT INTO visit_inspections (provider_id, visit_id, equipment_id, observation, client_request_id, created_by, created_at)
+    VALUES (${i.providerId}, ${i.visitId}, ${i.equipmentId}, ${i.observation}, ${i.clientRequestId}, ${i.createdBy}, ${i.createdAt})
+    ON CONFLICT (provider_id, created_by, client_request_id) DO NOTHING
     RETURNING id`;
+  if (!row) return null;
   for (const [position, fileId] of i.photoFileIds.entries()) {
     await tx`INSERT INTO visit_inspection_photos (provider_id, inspection_id, file_id, position) VALUES (${i.providerId}, ${row.id}, ${fileId}, ${position})`;
   }
@@ -162,13 +180,35 @@ export async function insertInspection(
 
 export async function insertPart(
   tx: Tx,
-  p: { providerId: string; visitId: string; equipmentId: string; name: string; quantity: number; unit: string | null; createdBy: string; createdAt: Date },
-): Promise<PartRow> {
+  p: {
+    providerId: string;
+    visitId: string;
+    equipmentId: string;
+    name: string;
+    quantity: number;
+    unit: string | null;
+    clientRequestId: string | null;
+    createdBy: string;
+    createdAt: Date;
+  },
+): Promise<PartRow | null> {
   const [row] = await tx`
-    INSERT INTO visit_parts (provider_id, visit_id, equipment_id, name, quantity, unit, created_by, created_at)
-    VALUES (${p.providerId}, ${p.visitId}, ${p.equipmentId}, ${p.name}, ${p.quantity}, ${p.unit}, ${p.createdBy}, ${p.createdAt})
+    INSERT INTO visit_parts (provider_id, visit_id, equipment_id, name, quantity, unit, client_request_id, created_by, created_at)
+    VALUES (${p.providerId}, ${p.visitId}, ${p.equipmentId}, ${p.name}, ${p.quantity}, ${p.unit}, ${p.clientRequestId}, ${p.createdBy}, ${p.createdAt})
+    ON CONFLICT (provider_id, created_by, client_request_id) DO NOTHING
     RETURNING *, quantity::float8 AS quantity`;
-  return toPart(row);
+  return row ? toPart(row) : null;
+}
+
+export async function findInspectionByRequest(tx: Tx, accountId: string, clientRequestId: string): Promise<InspectionRow | null> {
+  const rows = await tx`SELECT * FROM visit_inspections WHERE created_by = ${accountId} AND client_request_id = ${clientRequestId}`;
+  return (await withPhotos(tx, rows))[0] ?? null;
+}
+
+export async function findPartByRequest(tx: Tx, accountId: string, clientRequestId: string): Promise<PartRow | null> {
+  const [row] = await tx`
+    SELECT *, quantity::float8 AS quantity FROM visit_parts WHERE created_by = ${accountId} AND client_request_id = ${clientRequestId}`;
+  return row ? toPart(row) : null;
 }
 
 /** 同一位技師對同一台設備重記就覆寫工時。 */
@@ -221,4 +261,25 @@ export async function laborOfVisits(tx: Tx, visitIds: string[]): Promise<LaborRo
 export async function laborOfEquipment(tx: Tx, equipmentId: string): Promise<LaborRow[]> {
   const rows = await tx`SELECT *, hours::float8 AS hours FROM visit_labor WHERE equipment_id = ${equipmentId} ORDER BY created_at, account_id`;
   return rows.map(toLabor);
+}
+
+export interface ReassignedVisitRecords {
+  inspections: number;
+  parts: number;
+  labor: number;
+}
+
+/**
+ * 設備合併：檢查、用料、工時改指向保留的設備。工時的主鍵含設備，同一次到場、同一位技師兩台都記過時把工時相加
+ * （相加超過單列上限會違反資料表 CHECK，由呼叫端轉成錯誤）。
+ */
+export async function reassignEquipment(tx: Tx, fromId: string, toId: string): Promise<ReassignedVisitRecords> {
+  const inspections = await tx`UPDATE visit_inspections SET equipment_id = ${toId} WHERE equipment_id = ${fromId} RETURNING id`;
+  const parts = await tx`UPDATE visit_parts SET equipment_id = ${toId} WHERE equipment_id = ${fromId} RETURNING id`;
+  await tx`
+    INSERT INTO visit_labor (provider_id, visit_id, equipment_id, account_id, hours, created_by, created_at)
+    SELECT provider_id, visit_id, ${toId}, account_id, hours, created_by, created_at FROM visit_labor WHERE equipment_id = ${fromId}
+    ON CONFLICT (visit_id, equipment_id, account_id) DO UPDATE SET hours = visit_labor.hours + EXCLUDED.hours`;
+  const labor = await tx`DELETE FROM visit_labor WHERE equipment_id = ${fromId} RETURNING visit_id`;
+  return { inspections: inspections.length, parts: parts.length, labor: labor.length };
 }

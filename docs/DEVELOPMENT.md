@@ -124,7 +124,8 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
 | `modules/work-orders`、`modules/search`、`apps/web/src/views/IntakeView.vue` 與接單相關的 views | `work-orders.test.ts`、`search.test.ts`，再跑全部；改接單畫面另跑 `bun run e2e`（`intake.spec.ts`） |
 | `apps/e2e` | `bun run e2e`、`bun run --cwd apps/e2e typecheck` |
-| `modules/visits`、`migrations/t020_*`、`apps/web/src/views/TechView.vue` | `visits.test.ts`（需要 MinIO），再跑全部；動到 `modules/work-orders` 的指派或設備 POST 權限也要跑 `work-orders.test.ts`、`equipment.test.ts` |
+| `modules/visits`、`migrations/t020_*`、`apps/web/src/views/TechView.vue` | `visits.test.ts`、`resend.test.ts`（需要 MinIO），再跑全部；動到 `modules/work-orders` 的指派或設備 POST 權限也要跑 `work-orders.test.ts`、`equipment.test.ts` |
+| `apps/web/src/offline`、`apps/web/vite.config.ts`（PWA）、`TechView.vue`、`HomeView.vue` 的登出 | `bun run e2e`（`offline.spec.ts`），再依 `docs/manual-checks/offline-ios.md` 在 iOS 實機驗收 |
 | `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
 | `modules/maintenance`、`migrations/t029_*` | `maintenance.test.ts`，再跑全部 |
 | `modules/service-sheets`、`modules/work-orders/lifecycle.ts`、`migrations/t021_*`、`assets/fonts` | `service-sheets.test.ts`、`lifecycle.test.ts`（需要 MinIO），再跑全部；動到 `modules/visits` 的寫入也要跑 `visits.test.ts` |
@@ -147,14 +148,28 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 ## 端對端測試（Playwright，#19）
 
-- `bun run e2e`（在 repo 根目錄；等同 `cd apps/e2e && bun run test`）。`playwright.config.ts` 會先 `bun seed.ts` 重建本 worktree 專用的資料庫 `equiplog_e2e_<目錄名>_<雜湊>` 並灌入「好食堂清水店」情境，再啟動只聽 127.0.0.1 的 API（`api-server.ts`）與 vite 開發伺服器；埠由路徑雜湊決定（40000–49999），可用 `E2E_API_PORT`、`E2E_WEB_PORT` 覆寫。
+- `bun run e2e`（在 repo 根目錄；等同 `cd apps/e2e && bun run test`）。`playwright.config.ts` 會先 `bun seed.ts` 重建本 worktree 專用的資料庫 `equiplog_e2e_<目錄名>_<雜湊>` 並灌入「好食堂清水店」情境，再啟動只聽 127.0.0.1 的 API（`api-server.ts`）與 web（先 `vite build` 再 `vite preview`，Service Worker 只在建置版才會預先快取外殼）；埠由路徑雜湊決定（40000–49999），可用 `E2E_API_PORT`、`E2E_WEB_PORT` 覆寫。
 - 瀏覽器用 Playwright 內建的 chromium（`bunx playwright install chromium`）；`bun run test` 不會跑 e2e。
+- 離線測試用 `context.setOffline`，並以 `page.route` 讓伺服器處理完請求後丟掉回應，模擬重送；`offline.spec.ts` 每個案例自己用 API 開一張工單，不依賴編號。
+
+## 技師離線草稿與重送（#22）
+
+- 技師頁是 PWA（`vite-plugin-pwa`，prompt 模式：新版只提示，確認才重載）。`/api` 不進導覽回退（`navigateFallbackDenylist`）。
+- 草稿與待傳照片在 IndexedDB（`src/offline/store.ts`，用 `idb`）：一份草稿是依序送出的步驟，每個步驟有自己的請求識別碼。重送在 App 啟動、回到前景、`online` 事件與「立即重送」時進行（`offline/sync.ts`），以請求成敗判定連線，不看 `navigator.onLine`。
+- 伺服器端：到場、檢查、用料的 POST 可帶 `clientRequestId`（UUID）。同一記錄者同一識別碼只會有一筆，重送回 200 與原結果（第一次 201），即使工單之後已結案；識別碼拿去對別的工單／到場回 409 `request_reused`。工時（PUT 覆寫）與修改到場時段本來就冪等。照片先以檔案 ID 冪等上傳（`PUT /api/files/:id`），再建檢查紀錄引用它。
+- 登出（需要連線）會清 IndexedDB、Cache Storage、Service Worker 註冊與 Web Storage；有未送達草稿時先停下來確認。
 ## 合約與涵蓋（#24）
 
 - 模組 `modules/contracts`，路由 `/api/contracts`：建立、修改、續約（`POST /:id/renew`）限負責人；讀取與涵蓋查詢（`GET /coverage?equipmentId=&date=`）開放櫃檯、對帳人員（負責人通過所有 `requireRole`），技師 403。
 - 設備清單內的設備必須目前在該客戶的據點；「某設備在某日適用哪份合約」在自己的交易內用 `contracts/service.ts` 的 `coverageOn(tx, equipmentId, 'YYYY-MM-DD')`（回合約與工資／料件／到場費涵蓋，沒有回 null）。
 - 同一台設備有效期間不重疊由 `contract_equipment` 的排除約束保證（`coverage` 是合約起訖日與換客戶日交集後的 daterange，由程式維護）；約束為 DEFERRABLE，交易內寫完先查重疊回報設備，並行衝突在 COMMIT 由資料庫擋下，兩者都回 409 `equipment_overlap`。
 - **設備換到其他客戶（搬店，#25）必須在同一個交易內呼叫 `endCoverageOnMove(tx, clock, actor, { equipmentId, newCustomerId, movedOn })`**：該日起（含）不再涵蓋、之前不變，並寫操作紀錄；新據點客戶待確認時 `newCustomerId` 為 null；搬到同一客戶的其他據點不受影響。
+
+## 設備搬店與合併（#25）
+
+- `modules/equipment/relocation.ts`：`POST /api/equipment/:id/move {siteId}`（櫃檯）結束舊據點的期間、開始新據點的期間（表 `equipment_locations`，migration t025_01；`GET /api/equipment/:id/locations` 讀歷程），店內位置清空、別名保留，並在同一個交易內呼叫 `endCoverageOnMove`（搬移日＝台北時間今天）。設備建立時（`createEquipment`）一併寫第一段期間，每台設備至多一段未結束的期間（部分唯一索引）。
+- `POST /api/equipment/:id/merge {duplicateId}`（櫃檯）：保留網址上的設備，把被合併設備的工單關聯、檢查／用料／工時、合約成員、保養排程改指向它，再刪除被合併的設備與它的位置歷程；寫 `equipment.merged` 操作紀錄（前後內容與移動筆數）。各表的改指向函式由各自的模組匯出（`reassignWorkOrderEquipment`、`reassignVisitEquipment`、`reassignContractEquipment`、`reassignScheduleEquipment`）；**新資料表若有外鍵指向 `equipment`，要補上改指向，並更新 `relocation.test.ts` 的外鍵清單測試**。
+- 合併的衝突：同一張工單／同一份合約／同一個排程兩台都在時只留保留的那台；同一次到場同一位技師兩台都記過工時時相加（超過單列 24 小時 409 `merge_labor_overflow`）；保留設備因此與別份合約涵蓋期間重疊 409 `merge_coverage_conflict`。兩筆互相合併時依 id 順序鎖列，不會死結。
 
 ## 保養範本與排程（#29）
 
