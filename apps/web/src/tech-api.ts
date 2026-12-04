@@ -1,4 +1,5 @@
 import { send } from './api';
+import { cachedFetch } from './offline/cached-fetch';
 import type { WorkOrderKind } from './intake-api';
 import type { Equipment } from './equipment-api';
 
@@ -82,34 +83,13 @@ async function ok(res: Response): Promise<Response> {
   throw new Error(body?.error ?? `HTTP ${res.status}`);
 }
 
-export async function fetchAssignments(): Promise<TechWorkOrder[]> {
-  return (await (await ok(await send('GET', '/api/technician/work-orders'))).json()).workOrders;
-}
+// 今日指派與工單詳情連得上就更新本機快取，離線時讀上次的（草稿要靠它選設備）。
+export const fetchAssignments = (): Promise<TechWorkOrder[]> =>
+  cachedFetch('assignments', async () => (await (await ok(await send('GET', '/api/technician/work-orders'))).json()).workOrders);
 
-export async function fetchDetail(workOrderId: string): Promise<TechWorkOrderDetail> {
-  return (await ok(await send('GET', `/api/technician/work-orders/${workOrderId}`))).json();
-}
+export const fetchDetail = (workOrderId: string): Promise<TechWorkOrderDetail> =>
+  cachedFetch(`detail:${workOrderId}`, async () => (await ok(await send('GET', `/api/technician/work-orders/${workOrderId}`))).json());
 
 export async function fetchHistory(equipmentId: string): Promise<HistoryEntry[]> {
   return (await (await ok(await send('GET', `/api/equipment/${equipmentId}/history`))).json()).history;
-}
-
-export async function startVisit(workOrderId: string, assistantTechnicianIds: string[]): Promise<void> {
-  await ok(await send('POST', `/api/work-orders/${workOrderId}/visits`, { startedAt: new Date().toISOString(), assistantTechnicianIds }));
-}
-
-export async function endVisit(visitId: string): Promise<void> {
-  await ok(await send('PATCH', `/api/visits/${visitId}`, { endedAt: new Date().toISOString() }));
-}
-
-export async function addInspection(visitId: string, body: { equipmentId: string; observation: string; photoFileIds: string[] }): Promise<void> {
-  await ok(await send('POST', `/api/visits/${visitId}/inspections`, body));
-}
-
-export async function addPart(visitId: string, body: { equipmentId: string; name: string; quantity: number; unit: string | null }): Promise<void> {
-  await ok(await send('POST', `/api/visits/${visitId}/parts`, body));
-}
-
-export async function recordLabor(visitId: string, body: { equipmentId: string; accountId: string; hours: number }): Promise<void> {
-  await ok(await send('PUT', `/api/visits/${visitId}/labor`, body));
 }

@@ -20,7 +20,7 @@ import {
   type VisitErrorCode,
 } from './service';
 
-const VISIT_ERROR_STATUS: Record<VisitErrorCode, 400 | 404> = {
+const VISIT_ERROR_STATUS: Record<VisitErrorCode, 400 | 404 | 409> = {
   visit_not_found: 404,
   equipment_not_found: 404,
   equipment_not_at_site: 400,
@@ -28,6 +28,7 @@ const VISIT_ERROR_STATUS: Record<VisitErrorCode, 400 | 404> = {
   invalid_period: 400,
   invalid_crew: 400,
   labor_not_in_crew: 400,
+  request_reused: 409,
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
@@ -49,12 +50,16 @@ const idParam = (raw: string, error: VisitError | WorkOrderError) => {
 const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ providerId: auth.providerId, accountId: auth.account.id });
 const viewerFrom = (auth: { account: Parameters<typeof viewerOf>[0] }) => viewerOf(auth.account);
 
+/** 離線重送的冪等鍵（客戶端產生的 UUID）；不帶就是一般的新增。 */
+const clientRequestId = uuid.nullish().transform((value) => value ?? null);
+
 const visitBody = z
   .object({
     startedAt: instant,
     endedAt: instant.nullish().transform((value) => value ?? null),
     leadTechnicianId: uuid.nullish().transform((value) => value ?? null),
     assistantTechnicianIds: z.array(uuid).default([]),
+    clientRequestId,
   })
   .refine(({ startedAt, endedAt }) => endedAt === null || endedAt >= startedAt);
 
@@ -62,8 +67,8 @@ const periodBody = z
   .object({ startedAt: instant.optional(), endedAt: instant.nullable().optional() })
   .refine(({ startedAt, endedAt }) => startedAt !== undefined || endedAt !== undefined);
 
-const inspectionBody = z.object({ equipmentId: uuid, observation: required, photoFileIds: z.array(uuid).default([]) });
-const partBody = z.object({ equipmentId: uuid, name: required, quantity: z.number().positive().max(999999.99), unit: optionalText });
+const inspectionBody = z.object({ equipmentId: uuid, observation: required, photoFileIds: z.array(uuid).default([]), clientRequestId });
+const partBody = z.object({ equipmentId: uuid, name: required, quantity: z.number().positive().max(999999.99), unit: optionalText, clientRequestId });
 // 工時以 0.5 小時為單位（規格「計費規則」）。
 const laborBody = z.object({ equipmentId: uuid, accountId: uuid, hours: z.number().positive().max(24).multipleOf(0.5) });
 
@@ -81,8 +86,8 @@ export function workOrderVisitRoutes(deps: AuthDeps) {
   app.post('/:id/visits', requireAuth(deps), requireRole('technician'), async (c) => {
     const body = visitBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
-    const visit = await createVisit(deps, actorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data);
-    return c.json({ visit }, 201);
+    const { record, created } = await createVisit(deps, actorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data);
+    return c.json({ visit: record }, created ? 201 : 200);
   });
 
   return app;
@@ -109,13 +114,15 @@ export function visitRoutes(deps: AuthDeps) {
   app.post('/:id/inspections', ...technicianOnly, async (c) => {
     const body = inspectionBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
-    return c.json({ inspection: await addInspection(deps, actorOf(c.get('auth')), visitId(c.req.param('id')), body.data) }, 201);
+    const { record, created } = await addInspection(deps, actorOf(c.get('auth')), visitId(c.req.param('id')), body.data);
+    return c.json({ inspection: record }, created ? 201 : 200);
   });
 
   app.post('/:id/parts', ...technicianOnly, async (c) => {
     const body = partBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
-    return c.json({ part: await addPart(deps, actorOf(c.get('auth')), visitId(c.req.param('id')), body.data) }, 201);
+    const { record, created } = await addPart(deps, actorOf(c.get('auth')), visitId(c.req.param('id')), body.data);
+    return c.json({ part: record }, created ? 201 : 200);
   });
 
   app.put('/:id/labor', ...technicianOnly, async (c) => {

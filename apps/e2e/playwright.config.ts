@@ -18,7 +18,8 @@ export default defineConfig({
       timeout: 120_000,
     },
     {
-      command: `bun run --cwd ../web dev --host ${LOOPBACK} --port ${webPort} --strictPort`,
+      // 以建置後的版本驗證，Service Worker 才會預先快取外殼（開發伺服器不會）。
+      command: `bun run --cwd ../web build && bun run --cwd ../web preview --host ${LOOPBACK} --port ${webPort} --strictPort`,
       url: `http://${LOOPBACK}:${webPort}/login`,
       env: { API_PROXY_TARGET: `http://${LOOPBACK}:${apiPort}` },
       reuseExistingServer: false,
