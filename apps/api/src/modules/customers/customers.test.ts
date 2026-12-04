@@ -197,7 +197,7 @@ describe('建立與編輯據點', () => {
     const explicit = await createSite(counter, { ...SITE, name: '新據點', customerId: null });
     expect([omitted.customerId, explicit.customerId]).toEqual([null, null]);
     const pending = await jsonOf(await counter.get('/api/sites?customerId=pending'));
-    expect(pending.sites.map((s: any) => s.id).sort()).toEqual([omitted.id, explicit.id].sort());
+    expect(pending.sites.map((s: any) => s.id)).toEqual([omitted.id, explicit.id]);
 
     const filled = await counter.request('PATCH', `/api/sites/${omitted.id}`, { customerId: customer.id });
 
