@@ -50,7 +50,10 @@ export type WorkOrderErrorCode =
   | 'invalid_technician'
   | 'lead_required'
   | 'work_order_closed'
-  | 'not_assigned';
+  | 'not_assigned'
+  | 'invalid_transition'
+  | 'service_sheet_unsigned'
+  | 'responsible_not_found';
 
 export class WorkOrderError extends Error {
   constructor(readonly code: WorkOrderErrorCode) {
@@ -94,7 +97,7 @@ export interface WorkOrderView extends WorkOrderRow {
 
 const sameFields = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
 
-async function toViews(tx: Tx, rows: WorkOrderRow[]): Promise<WorkOrderView[]> {
+export async function toViews(tx: Tx, rows: WorkOrderRow[]): Promise<WorkOrderView[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
   const [equipment, assignments, calls] = await Promise.all([equipmentIdsOf(tx, ids), assignmentsOf(tx, ids), callsOf(tx, ids)]);
@@ -110,7 +113,7 @@ async function toViews(tx: Tx, rows: WorkOrderRow[]): Promise<WorkOrderView[]> {
   });
 }
 
-async function viewOf(tx: Tx, id: string): Promise<WorkOrderView> {
+export async function viewOf(tx: Tx, id: string): Promise<WorkOrderView> {
   const row = await findWorkOrder(tx, id);
   if (!row) throw new WorkOrderError('work_order_not_found');
   return (await toViews(tx, [row]))[0]!;
@@ -350,6 +353,17 @@ export async function lockWorkOrderForVisit(tx: Tx, accountId: string, id: strin
   if (current.status !== 'dispatched') return current;
   await updateStatus(tx, id, 'in_progress');
   return { ...current, status: 'in_progress' };
+}
+
+/**
+ * 服務單凍結與簽收前呼叫：鎖住工單，確認帳號被指派。與到場寫入共用同一把工單列鎖，所以簽收與內容修改不會交錯；
+ * 工單結束後仍可簽收（取消或完工之前已凍結的版本），所以不檢查工單是否未結，也不改變工單狀態。
+ */
+export async function lockWorkOrderForSheet(tx: Tx, accountId: string, id: string): Promise<WorkOrderRow> {
+  const current = await lockWorkOrder(tx, id);
+  if (!current) throw new WorkOrderError('work_order_not_found');
+  if (!(await isAssigned(tx, accountId, id))) throw new WorkOrderError('not_assigned');
+  return current;
 }
 
 /** 工單上被指派的帳號（主責與協助）。 */

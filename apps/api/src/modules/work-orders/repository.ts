@@ -1,11 +1,19 @@
 import type { Tx } from '../../db/client';
-import { CLOSED_STATUSES, type AssignmentRole, type WorkOrderKind, type WorkOrderStatus } from './status';
+import { CLOSED_STATUSES, type AssignmentRole, type HoldReason, type WorkOrderKind, type WorkOrderStatus } from './status';
 
 /** 人員快照：報修人、現場聯絡人、來電者；存當下的內容，不連回聯絡人表。 */
 export interface PersonSnapshot {
   name: string;
   phone: string | null;
   role: string | null;
+}
+
+/** 暫停中的工單才有：原因、責任人、追蹤日（YYYY-MM-DD）與備註（例如所需零件）。 */
+export interface HoldDetails {
+  reason: HoldReason;
+  responsibleId: string;
+  followUpOn: string;
+  note: string | null;
 }
 
 export interface WorkOrderRow {
@@ -27,6 +35,11 @@ export interface WorkOrderRow {
   scheduledStart: Date | null;
   scheduledEnd: Date | null;
   completedAt: Date | null;
+  /** 完工時最後服務單未簽收所記的理由；有簽收則為 null。 */
+  unsignedReason: string | null;
+  cancelledAt: Date | null;
+  cancelReason: string | null;
+  hold: HoldDetails | null;
   createdAt: Date;
 }
 
@@ -79,6 +92,13 @@ const toWorkOrder = (row: Record<string, any>): WorkOrderRow => ({
   scheduledStart: row.scheduled_start,
   scheduledEnd: row.scheduled_end,
   completedAt: row.completed_at,
+  unsignedReason: row.unsigned_reason,
+  cancelledAt: row.cancelled_at,
+  cancelReason: row.cancel_reason,
+  hold:
+    row.hold_reason === null
+      ? null
+      : { reason: row.hold_reason, responsibleId: row.hold_responsible_id, followUpOn: row.hold_follow_up_text, note: row.hold_note },
   createdAt: row.created_at,
 });
 
@@ -104,6 +124,9 @@ const toSummary = (row: Record<string, any>): WorkOrderSummary => ({
 });
 
 const closedStatuses = (tx: Tx) => tx.array([...CLOSED_STATUSES], 'TEXT');
+
+// 工單列的欄位：編號與追蹤日（date 欄位轉成 YYYY-MM-DD 文字，不經時區）。
+const columns = (tx: Tx) => tx`*, seq::int AS number, to_char(hold_follow_up_on, 'YYYY-MM-DD') AS hold_follow_up_text`;
 
 export interface NewWorkOrder {
   providerId: string;
@@ -136,7 +159,7 @@ export async function insertWorkOrder(tx: Tx, w: NewWorkOrder): Promise<WorkOrde
       ${w.reportedText}, ${w.reporter?.name ?? null}, ${w.reporter?.phone ?? null}, ${w.reporter?.role ?? null},
       ${w.siteContact?.name ?? null}, ${w.siteContact?.phone ?? null}, ${w.siteContact?.role ?? null},
       ${w.impact}, ${w.calledAt}, ${w.scheduledStart}, ${w.scheduledEnd}, ${w.createdAt})
-    RETURNING *, seq::int AS number`;
+    RETURNING ${columns(tx)}`;
   return toWorkOrder(row);
 }
 
@@ -149,12 +172,12 @@ export async function insertEquipmentLinks(tx: Tx, providerId: string, workOrder
 
 /** 鎖住該列直到交易結束；RLS 之外的維保商讀不到，回 null。 */
 export async function lockWorkOrder(tx: Tx, id: string): Promise<WorkOrderRow | null> {
-  const [row] = await tx`SELECT *, seq::int AS number FROM work_orders WHERE id = ${id} FOR UPDATE`;
+  const [row] = await tx`SELECT ${columns(tx)} FROM work_orders WHERE id = ${id} FOR UPDATE`;
   return row ? toWorkOrder(row) : null;
 }
 
 export async function findWorkOrder(tx: Tx, id: string): Promise<WorkOrderRow | null> {
-  const [row] = await tx`SELECT *, seq::int AS number FROM work_orders WHERE id = ${id}`;
+  const [row] = await tx`SELECT ${columns(tx)} FROM work_orders WHERE id = ${id}`;
   return row ? toWorkOrder(row) : null;
 }
 
@@ -169,7 +192,7 @@ export async function listWorkOrders(tx: Tx, filter: WorkOrderFilter): Promise<W
   const siteId = filter.siteId ?? null;
   const equipmentId = filter.equipmentId ?? null;
   const rows = await tx`
-    SELECT *, seq::int AS number FROM work_orders
+    SELECT ${columns(tx)} FROM work_orders
     WHERE (${siteId}::uuid IS NULL OR site_id = ${siteId})
       AND (${equipmentId}::uuid IS NULL OR id IN (SELECT work_order_id FROM work_order_equipment WHERE equipment_id = ${equipmentId}))
       AND (NOT ${filter.openOnly ?? false} OR NOT (status = ANY(${closedStatuses(tx)})))
@@ -300,7 +323,7 @@ export async function isAssignedToSite(tx: Tx, accountId: string, siteId: string
  */
 export async function listAssignedOpen(tx: Tx, accountId: string, today: string): Promise<WorkOrderRow[]> {
   const rows = await tx`
-    SELECT w.*, w.seq::int AS number FROM work_orders w
+    SELECT ${columns(tx)} FROM work_orders w
     WHERE w.id IN (SELECT work_order_id FROM work_order_assignments WHERE account_id = ${accountId})
       AND NOT (w.status = ANY(${closedStatuses(tx)}))
       AND (w.scheduled_start IS NULL OR (w.scheduled_start AT TIME ZONE 'Asia/Taipei')::date <= ${today}::date)
@@ -310,6 +333,42 @@ export async function listAssignedOpen(tx: Tx, accountId: string, today: string)
 
 export async function updateStatus(tx: Tx, id: string, status: WorkOrderStatus): Promise<void> {
   await tx`UPDATE work_orders SET status = ${status} WHERE id = ${id}`;
+}
+
+// ---- 暫停、恢復、取消、完工（狀態與附加欄位同時寫入，資料庫的 CHECK 保證兩者一致） ----
+
+export async function updateHold(tx: Tx, id: string, hold: HoldDetails): Promise<void> {
+  await tx`
+    UPDATE work_orders SET status = 'on_hold', hold_reason = ${hold.reason}, hold_responsible_id = ${hold.responsibleId},
+      hold_follow_up_on = ${hold.followUpOn}::date, hold_note = ${hold.note}
+    WHERE id = ${id}`;
+}
+
+/** 回到指定狀態並清掉暫停資料。 */
+export async function clearHold(tx: Tx, id: string, status: WorkOrderStatus): Promise<void> {
+  await tx`
+    UPDATE work_orders SET status = ${status}, hold_reason = NULL, hold_responsible_id = NULL, hold_follow_up_on = NULL, hold_note = NULL
+    WHERE id = ${id}`;
+}
+
+export async function markCompleted(tx: Tx, id: string, completedAt: Date, unsignedReason: string | null): Promise<void> {
+  await tx`UPDATE work_orders SET status = 'completed', completed_at = ${completedAt}, unsigned_reason = ${unsignedReason} WHERE id = ${id}`;
+}
+
+export async function markCancelled(tx: Tx, id: string, cancelledAt: Date, reason: string): Promise<void> {
+  await tx`
+    UPDATE work_orders SET status = 'cancelled', cancelled_at = ${cancelledAt}, cancel_reason = ${reason},
+      hold_reason = NULL, hold_responsible_id = NULL, hold_follow_up_on = NULL, hold_note = NULL
+    WHERE id = ${id}`;
+}
+
+/** 暫停中的工單，追蹤日近的在前（同日以編號決勝）；可只看某個原因。 */
+export async function listOnHold(tx: Tx, reason: HoldReason | null): Promise<WorkOrderRow[]> {
+  const rows = await tx`
+    SELECT ${columns(tx)} FROM work_orders
+    WHERE status = 'on_hold' AND (${reason}::text IS NULL OR hold_reason = ${reason})
+    ORDER BY hold_follow_up_on, seq`;
+  return rows.map(toWorkOrder);
 }
 
 export async function summariesByIds(tx: Tx, ids: string[]): Promise<Map<string, WorkOrderSummary>> {

@@ -8,5 +8,9 @@ export type WorkOrderStatus = (typeof WORK_ORDER_STATUSES)[number];
 /** 已結束的狀態；其餘都算「未結」。 */
 export const CLOSED_STATUSES: readonly WorkOrderStatus[] = ['completed', 'cancelled'];
 
+/** 暫停原因（規格「工單狀態」）：待料、待報價核可、待回訪；對應 migration t021_01 的 hold_reason CHECK。 */
+export const HOLD_REASONS = ['waiting_parts', 'awaiting_quote_approval', 'awaiting_callback'] as const;
+export type HoldReason = (typeof HOLD_REASONS)[number];
+
 export const ASSIGNMENT_ROLES = ['lead', 'assistant'] as const;
 export type AssignmentRole = (typeof ASSIGNMENT_ROLES)[number];

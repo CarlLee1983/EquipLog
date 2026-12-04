@@ -2,8 +2,9 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { listProviderTechnicians } from '../accounts/service';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
+import { hasAnyRole } from '../auth/roles';
 import type { AuthDeps } from '../auth/service';
-import { instant, optionalText, required, uuid } from '../../validation';
+import { calendarDate, instant, optionalText, required, uuid } from '../../validation';
 import {
   WorkOrderError,
   addCall,
@@ -14,7 +15,8 @@ import {
   type PersonInput,
   type WorkOrderErrorCode,
 } from './service';
-import { WORK_ORDER_KINDS } from './status';
+import { WORK_ORDER_KINDS, HOLD_REASONS } from './status';
+import { cancelWorkOrder, completeWorkOrder, holdWorkOrder, listHeldWorkOrders, resumeWorkOrder, type LifecycleActor } from './lifecycle';
 
 export const WORK_ORDER_ERROR_STATUS: Record<WorkOrderErrorCode, 400 | 403 | 404 | 409> = {
   site_not_found: 404,
@@ -25,6 +27,9 @@ export const WORK_ORDER_ERROR_STATUS: Record<WorkOrderErrorCode, 400 | 403 | 404
   lead_required: 400,
   work_order_closed: 409,
   not_assigned: 403,
+  invalid_transition: 409,
+  service_sheet_unsigned: 409,
+  responsible_not_found: 400,
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
@@ -72,6 +77,14 @@ const createBody = z
 
 const dispatchBody = z.object({ ...technicians, scheduled: scheduleWindow.nullable().optional() });
 const callBody = z.object({ content: required, caller: person, calledAt: instant.optional() });
+const holdBody = z.object({ reason: z.enum(HOLD_REASONS), responsibleId: uuid, followUpOn: calendarDate, note: optionalText });
+const completeBody = z.object({ unsignedReason: optionalText });
+const cancelBody = z.object({ reason: required });
+
+const lifecycleActorOf = (auth: { providerId: string; account: { id: string; roles: Parameters<typeof hasAnyRole>[0] } }): LifecycleActor => ({
+  ...actorOf(auth),
+  canManage: hasAnyRole(auth.account.roles, ['counter']),
+});
 
 export function workOrderRoutes(deps: AuthDeps) {
   const app = new Hono<AuthEnv>();
@@ -91,6 +104,13 @@ export function workOrderRoutes(deps: AuthDeps) {
   app.get('/technicians', ...counterOnly, async (c) =>
     c.json({ technicians: await listProviderTechnicians(deps, c.get('auth').providerId) }),
   );
+
+  // 待料／待回訪清單：暫停中的工單依追蹤日排序；要在 /:id 之前註冊。
+  app.get('/holds', ...counterOnly, async (c) => {
+    const query = z.object({ reason: z.enum(HOLD_REASONS).optional() }).safeParse(c.req.query());
+    if (!query.success) return c.json(invalidRequest, 400);
+    return c.json({ workOrders: await listHeldWorkOrders(deps, c.get('auth').providerId, query.data.reason ?? null) });
+  });
 
   // ?siteId、?equipmentId（該設備的履歷）、?open=true（只列未結）可組合。
   app.get('/', ...counterOnly, async (c) => {
@@ -125,6 +145,33 @@ export function workOrderRoutes(deps: AuthDeps) {
     const body = dispatchBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
     return c.json({ workOrder: await dispatchWorkOrder(deps, actorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data) });
+  });
+
+  // 暫停與恢復：櫃檯、或被指派的技師。
+  const holdAndResume = [requireAuth(deps), requireRole('counter', 'technician')] as const;
+
+  app.post('/:id/hold', ...holdAndResume, async (c) => {
+    const body = holdBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({ workOrder: await holdWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data) });
+  });
+
+  app.post('/:id/resume', ...holdAndResume, async (c) =>
+    c.json({ workOrder: await resumeWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id'))) }),
+  );
+
+  app.post('/:id/complete', ...counterOnly, async (c) => {
+    const body = completeBody.safeParse((await readJson(c)) ?? {});
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({
+      workOrder: await completeWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data.unsignedReason),
+    });
+  });
+
+  app.post('/:id/cancel', ...counterOnly, async (c) => {
+    const body = cancelBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({ workOrder: await cancelWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data.reason) });
   });
 
   app.post('/:id/calls', ...counterOnly, async (c) => {

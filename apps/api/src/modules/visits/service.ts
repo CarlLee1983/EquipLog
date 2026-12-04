@@ -14,6 +14,9 @@ import {
   type Viewer,
   type WorkOrderSummary,
 } from '../work-orders/service';
+import { refreshAfterEdit } from '../service-sheets/service';
+import { resumeOnVisit } from '../work-orders/lifecycle';
+import { technicianViews, toViews, type VisitTechnician, type VisitView } from './content';
 import {
   crewOf,
   findVisit,
@@ -22,12 +25,9 @@ import {
   insertPart,
   insertVisit,
   inspectionsOfEquipment,
-  inspectionsOfVisits,
   laborOfEquipment,
-  laborOfVisits,
   listVisitsOfWorkOrder,
   partsOfEquipment,
-  partsOfVisits,
   updatePeriod,
   upsertLabor,
   visitsByIds,
@@ -58,43 +58,10 @@ type Actor = { providerId: string; accountId: string };
 
 export type { InspectionRow, LaborRow, PartRow, VisitRow } from './repository';
 
-export interface VisitTechnician {
-  accountId: string;
-  name: string;
-  role: CrewRow['role'];
-}
-
-export interface VisitView extends VisitRow {
-  technicians: VisitTechnician[];
-  inspections: InspectionRow[];
-  parts: PartRow[];
-  labor: LaborRow[];
-}
-
 const unique = <T>(values: T[]): T[] => [...new Set(values)];
 
 async function accountNames(deps: Deps, providerId: string): Promise<Map<string, string>> {
   return new Map((await listProviderAccounts(deps, providerId)).map((account) => [account.id, account.name]));
-}
-
-const technicianViews = (crew: CrewRow[], names: Map<string, string>): VisitTechnician[] =>
-  crew.map((member) => ({ ...member, name: names.get(member.accountId) ?? '' }));
-
-async function toViews(tx: Tx, visits: VisitRow[], names: Map<string, string>): Promise<VisitView[]> {
-  const ids = visits.map((visit) => visit.id);
-  const [crew, inspections, parts, labor] = await Promise.all([
-    crewOf(tx, ids),
-    inspectionsOfVisits(tx, ids),
-    partsOfVisits(tx, ids),
-    laborOfVisits(tx, ids),
-  ]);
-  return visits.map((visit) => ({
-    ...visit,
-    technicians: technicianViews(crew.get(visit.id) ?? [], names),
-    inspections: inspections.filter((entry) => entry.visitId === visit.id),
-    parts: parts.filter((entry) => entry.visitId === visit.id),
-    labor: labor.filter((entry) => entry.visitId === visit.id),
-  }));
 }
 
 async function viewOf(tx: Tx, id: string, names: Map<string, string>): Promise<VisitView> {
@@ -130,7 +97,8 @@ export async function createVisit(deps: Deps, actor: Actor, workOrderId: string,
   const assistants = unique(input.assistantTechnicianIds).filter((id) => id !== lead);
   const names = await accountNames(deps, actor.providerId);
   return withProvider(deps.sql, actor.providerId, async (tx) => {
-    await lockWorkOrderForVisit(tx, actor.accountId, workOrderId);
+    const workOrder = await lockWorkOrderForVisit(tx, actor.accountId, workOrderId);
+    await resumeOnVisit(tx, deps.clock, actor, workOrder);
     const assigned = new Set(await assignedAccountIds(tx, workOrderId));
     if (![lead, ...assistants].every((id) => assigned.has(id))) throw new VisitError('invalid_crew');
     const visit = await insertVisit(tx, {
@@ -145,6 +113,7 @@ export async function createVisit(deps: Deps, actor: Actor, workOrderId: string,
       { accountId: lead, role: 'lead' },
       ...assistants.map((accountId): CrewRow => ({ accountId, role: 'assistant' })),
     ]);
+    await refreshAfterEdit(tx, deps.clock, actor, workOrder);
     return viewOf(tx, visit.id, names);
   });
 }
@@ -159,11 +128,12 @@ export async function changePeriod(
   const names = await accountNames(deps, actor.providerId);
   return withProvider(deps.sql, actor.providerId, async (tx) => {
     const visit = await loadVisit(tx, visitId);
-    await lockWorkOrderForVisit(tx, actor.accountId, visit.workOrderId);
+    const workOrder = await lockWorkOrderForVisit(tx, actor.accountId, visit.workOrderId);
     const next = { startedAt: patch.startedAt ?? visit.startedAt, endedAt: patch.endedAt === undefined ? visit.endedAt : patch.endedAt };
     if (next.endedAt !== null && next.endedAt < next.startedAt) throw new VisitError('invalid_period');
     if (next.startedAt.getTime() !== visit.startedAt.getTime() || next.endedAt?.getTime() !== visit.endedAt?.getTime()) {
       await updatePeriod(tx, visitId, next);
+      await refreshAfterEdit(tx, deps.clock, actor, workOrder);
     }
     return viewOf(tx, visitId, names);
   });
@@ -184,7 +154,7 @@ export function addInspection(deps: Deps, actor: Actor, visitId: string, input: 
     for (const fileId of photoFileIds) {
       if (!(await findFile(tx, fileId))) throw new VisitError('photo_not_found');
     }
-    return insertInspection(tx, {
+    const inspection = await insertInspection(tx, {
       providerId: actor.providerId,
       visitId,
       equipmentId: input.equipmentId,
@@ -193,6 +163,8 @@ export function addInspection(deps: Deps, actor: Actor, visitId: string, input: 
       createdBy: actor.accountId,
       createdAt: deps.clock.now(),
     });
+    await refreshAfterEdit(tx, deps.clock, actor, workOrder);
+    return inspection;
   });
 }
 
@@ -208,7 +180,9 @@ export function addPart(deps: Deps, actor: Actor, visitId: string, input: PartIn
     const visit = await loadVisit(tx, visitId);
     const workOrder = await lockWorkOrderForVisit(tx, actor.accountId, visit.workOrderId);
     await assertEquipmentAtSite(tx, workOrder.siteId, input.equipmentId);
-    return insertPart(tx, { providerId: actor.providerId, visitId, ...input, createdBy: actor.accountId, createdAt: deps.clock.now() });
+    const part = await insertPart(tx, { providerId: actor.providerId, visitId, ...input, createdBy: actor.accountId, createdAt: deps.clock.now() });
+    await refreshAfterEdit(tx, deps.clock, actor, workOrder);
+    return part;
   });
 }
 
@@ -228,7 +202,9 @@ export function recordLabor(deps: Deps, actor: Actor, visitId: string, input: La
     await assertEquipmentAtSite(tx, workOrder.siteId, input.equipmentId);
     const crew = (await crewOf(tx, [visitId])).get(visitId) ?? [];
     if (!crew.some((member) => member.accountId === input.accountId)) throw new VisitError('labor_not_in_crew');
-    return upsertLabor(tx, { providerId: actor.providerId, visitId, ...input, createdBy: actor.accountId, createdAt: deps.clock.now() });
+    const labor = await upsertLabor(tx, { providerId: actor.providerId, visitId, ...input, createdBy: actor.accountId, createdAt: deps.clock.now() });
+    await refreshAfterEdit(tx, deps.clock, actor, workOrder);
+    return labor;
   });
 }
 

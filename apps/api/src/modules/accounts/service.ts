@@ -1,5 +1,5 @@
 import type { Clock } from '../../clock';
-import { isUniqueViolation } from '../../db/client';
+import { isUniqueViolation, type Tx } from '../../db/client';
 import { withProvider } from '../../db/tenant';
 import { recordOperation } from '../audit/service';
 import { hashPassword } from '../auth/password';
@@ -40,6 +40,9 @@ const sameRoles = (a: readonly Role[], b: readonly Role[]) => [...a].sort().join
 export function listProviderAccounts(deps: Deps, providerId: string): Promise<AccountRow[]> {
   return withProvider(deps.sql, providerId, (tx) => listAccounts(tx));
 }
+
+/** 交易內讀全部帳號（含已停用）：快照與清單要顯示人員名稱時用，已停用的人仍要有名字。 */
+export const listAccountsIn = (tx: Tx): Promise<AccountRow[]> => listAccounts(tx);
 
 /** 派工候選人：啟用中且具技師角色的帳號（登入權限與負責人身分無關，所以不含只有負責人角色的帳號）。 */
 export function listProviderTechnicians(deps: Deps, providerId: string): Promise<{ id: string; name: string }[]> {

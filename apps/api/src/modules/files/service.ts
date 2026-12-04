@@ -30,6 +30,8 @@ const objectKey = (providerId: string, fileId: string) => `${providerId}/files/$
 
 const toView = ({ id, contentType, sizeBytes }: FileRow): FileView => ({ id, contentType, sizeBytes });
 
+const sha256Of = (bytes: Uint8Array) => new Bun.CryptoHasher('sha256').update(bytes).digest('hex');
+
 /** 給其他模組確認檔案存在（受 RLS 約束，別家維保商的檔案回 null）。 */
 export const findFile = (tx: Tx, id: string): Promise<FileView | null> =>
   findFileRow(tx, id).then((file) => (file ? toView(file) : null));
@@ -46,7 +48,7 @@ export async function uploadFile(
   if (!ALLOWED_CONTENT_TYPES.includes(input.contentType)) throw new FileError('unsupported_type');
   if (input.bytes.length === 0) throw new FileError('empty_file');
   if (input.bytes.length > MAX_FILE_BYTES) throw new FileError('file_too_large');
-  const sha256 = new Bun.CryptoHasher('sha256').update(input.bytes).digest('hex');
+  const sha256 = sha256Of(input.bytes);
   const candidate: FileRow = { id: input.id, contentType: input.contentType, sizeBytes: input.bytes.length, sha256 };
 
   const sameContent = (file: FileRow | null) => file?.sha256 === sha256 && file.contentType === input.contentType;
@@ -66,6 +68,35 @@ export async function uploadFile(
     return { file: toView(inserted.raced!), created: false };
   }
   return { file: toView(inserted), created: true };
+}
+
+/**
+ * 伺服端產生的檔案（例如服務單 PDF）：在呼叫端的交易內登記，id 由伺服端新產生所以不會與既有檔案衝突。
+ * 先寫物件再寫紀錄（同 uploadFile）：交易回滾時留下的孤兒物件不會被任何紀錄引用。
+ */
+export async function storeGeneratedFile(
+  tx: Tx,
+  deps: Pick<FileDeps, 'clock' | 'storage'>,
+  providerId: string,
+  input: { id: string; contentType: string; bytes: Uint8Array },
+): Promise<FileView> {
+  await deps.storage.put(objectKey(providerId, input.id), input.bytes, input.contentType);
+  const row = await insertFile(tx, {
+    id: input.id,
+    contentType: input.contentType,
+    sizeBytes: input.bytes.length,
+    sha256: sha256Of(input.bytes),
+    providerId,
+    createdAt: deps.clock.now(),
+  });
+  if (!row) throw new FileError('file_conflict');
+  return toView(row);
+}
+
+/** 讀回檔案內容（給代為輸出內容的 API）；呼叫端先做自己的權限檢查，這裡再確認 RLS 之內找得到檔案。 */
+export async function readFileBytes(deps: Pick<FileDeps, 'storage'>, tx: Tx, providerId: string, id: string): Promise<Uint8Array> {
+  if (!(await findFileRow(tx, id))) throw new FileError('file_not_found');
+  return deps.storage.get(objectKey(providerId, id));
 }
 
 /** 權限檢查（RLS 之內找得到檔案）通過才簽發；別家維保商的檔案與不存在的檔案同樣回 file_not_found。 */
