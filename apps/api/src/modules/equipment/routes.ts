@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
 import type { AuthDeps } from '../auth/service';
+import { calendarDate } from '../../validation';
 import {
   EquipmentError,
   changeEquipment,
@@ -41,11 +42,7 @@ const optional = z
   .nullable()
   .transform((value) => (value === '' ? null : value))
   .optional();
-const isRealDate = (value: string) => {
-  const date = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(date.getTime()) && date.toISOString().startsWith(value);
-};
-const dateOnly = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isRealDate).nullable().optional();
+const dateOnly = calendarDate.nullable().optional();
 // 別名去前後空白、去重、保留輸入順序。
 const aliases = z
   .array(required)

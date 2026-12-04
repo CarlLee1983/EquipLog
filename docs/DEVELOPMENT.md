@@ -124,6 +124,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
 | `modules/work-orders`、`modules/search`、`apps/web/src/views/IntakeView.vue` 與接單相關的 views | `work-orders.test.ts`、`search.test.ts`，再跑全部；改接單畫面另跑 `bun run e2e`（`intake.spec.ts`） |
 | `apps/e2e` | `bun run e2e`、`bun run --cwd apps/e2e typecheck` |
+| `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -145,6 +146,12 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 - `bun run e2e`（在 repo 根目錄；等同 `cd apps/e2e && bun run test`）。`playwright.config.ts` 會先 `bun seed.ts` 重建本 worktree 專用的資料庫 `equiplog_e2e_<目錄名>_<雜湊>` 並灌入「好食堂清水店」情境，再啟動只聽 127.0.0.1 的 API（`api-server.ts`）與 vite 開發伺服器；埠由路徑雜湊決定（40000–49999），可用 `E2E_API_PORT`、`E2E_WEB_PORT` 覆寫。
 - 瀏覽器用 Playwright 內建的 chromium（`bunx playwright install chromium`）；`bun run test` 不會跑 e2e。
+## 合約與涵蓋（#24）
+
+- 模組 `modules/contracts`，路由 `/api/contracts`：建立、修改、續約（`POST /:id/renew`）限負責人；讀取與涵蓋查詢（`GET /coverage?equipmentId=&date=`）開放櫃檯、對帳人員（負責人通過所有 `requireRole`），技師 403。
+- 設備清單內的設備必須目前在該客戶的據點；「某設備在某日適用哪份合約」在自己的交易內用 `contracts/service.ts` 的 `coverageOn(tx, equipmentId, 'YYYY-MM-DD')`（回合約與工資／料件／到場費涵蓋，沒有回 null）。
+- 同一台設備有效期間不重疊由 `contract_equipment` 的排除約束保證（`coverage` 是合約起訖日與換客戶日交集後的 daterange，由程式維護）；約束為 DEFERRABLE，交易內寫完先查重疊回報設備，並行衝突在 COMMIT 由資料庫擋下，兩者都回 409 `equipment_overlap`。
+- **設備換到其他客戶（搬店，#25）必須在同一個交易內呼叫 `endCoverageOnMove(tx, clock, actor, { equipmentId, newCustomerId, movedOn })`**：該日起（含）不再涵蓋、之前不變，並寫操作紀錄；新據點客戶待確認時 `newCustomerId` 為 null；搬到同一客戶的其他據點不受影響。
 
 ## 部署與環境備註
 

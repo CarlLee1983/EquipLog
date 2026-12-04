@@ -51,7 +51,7 @@ export async function insertCategory(tx: Tx, category: { providerId: string; nam
 }
 
 export async function listCategories(tx: Tx): Promise<CategoryRow[]> {
-  const rows = await tx`SELECT id, name, created_at FROM equipment_categories ORDER BY created_at, name`;
+  const rows = await tx`SELECT id, name, created_at FROM equipment_categories ORDER BY seq`;
   return rows.map(toCategory);
 }
 
@@ -97,7 +97,7 @@ export async function listEquipment(tx: Tx, siteId?: string): Promise<EquipmentR
            to_char(warranty_expires_on, 'YYYY-MM-DD') AS warranty_expires_on, photo_file_id, created_at
     FROM equipment
     WHERE (${siteId ?? null}::uuid IS NULL OR site_id = ${siteId ?? null})
-    ORDER BY created_at, id`;
+    ORDER BY seq`;
   return rows.map(toEquipment);
 }
 
@@ -107,6 +107,14 @@ export async function findEquipment(tx: Tx, id: string): Promise<EquipmentRow | 
            to_char(warranty_expires_on, 'YYYY-MM-DD') AS warranty_expires_on, photo_file_id, created_at
     FROM equipment WHERE id = ${id}`;
   return row ? toEquipment(row) : null;
+}
+
+/** 設備目前所在據點的客戶（待確認的據點為 null）；不存在（或別家維保商）的設備不在結果內。 */
+export async function listEquipmentCustomerIds(tx: Tx, ids: string[]): Promise<Map<string, string | null>> {
+  const rows = await tx`
+    SELECT e.id, s.customer_id FROM equipment e JOIN sites s ON s.id = e.site_id
+    WHERE e.id = ANY(${tx.array(ids, 'TEXT')}::uuid[])`;
+  return new Map(rows.map((row: { id: string; customer_id: string | null }) => [row.id, row.customer_id]));
 }
 
 /** 鎖住該列直到交易結束；RLS 之外的維保商讀不到，回 false。 */
@@ -131,7 +139,7 @@ export async function findSameBrandModel(tx: Tx, equipment: EquipmentRow): Promi
     SELECT id FROM equipment
     WHERE site_id = ${equipment.siteId} AND lower(brand) = lower(${equipment.brand}) AND lower(model) = lower(${equipment.model})
       AND id <> ${equipment.id}
-    ORDER BY id`;
+    ORDER BY seq`;
   return rows.map((row: { id: string }) => row.id);
 }
 
@@ -140,6 +148,6 @@ export async function findSameSerial(tx: Tx, equipment: EquipmentRow): Promise<s
   if (equipment.serialNumber === null) return [];
   const rows = await tx`
     SELECT id FROM equipment WHERE lower(serial_number) = lower(${equipment.serialNumber}) AND id <> ${equipment.id}
-    ORDER BY id`;
+    ORDER BY seq`;
   return rows.map((row: { id: string }) => row.id);
 }
