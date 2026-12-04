@@ -24,7 +24,7 @@ export async function renderStatementPdf(view: StatementView): Promise<Uint8Arra
       writer.line(`工單 #${line.workOrderNumber}　服務單第 ${line.sheetVersionNo} 版　${KIND_LABELS[line.kind]}　${line.description}${where ? `　${where}` : ''}`);
       const quantity = `${line.quantity}${line.unit ?? ''} × ${money(line.unitPrice)}`;
       writer.line(
-        line.covered
+        line.note
           ? `　　${quantity}　標準金額 ${money(line.standardAmount)}　${line.note}`
           : `　　${quantity}　標準金額 ${money(line.standardAmount)}　應收 ${money(line.receivable)}`,
       );

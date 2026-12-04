@@ -132,6 +132,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 | `modules/service-sheets`、`modules/work-orders/lifecycle.ts`、`migrations/t021_*`、`assets/fonts` | `service-sheets.test.ts`、`lifecycle.test.ts`（需要 MinIO），再跑全部；動到 `modules/visits` 的寫入也要跑 `visits.test.ts` |
 | `modules/billing`、`modules/service-sheets/charges.ts`、`migrations/t026_*`、`apps/web/src/views/BillingView.vue`、`src/pdf` | `billing.test.ts`、`period.test.ts`、`charges.test.ts`、`service-sheets.test.ts`（需要 MinIO），再跑全部；動到 `work-orders/lifecycle.ts` 的完工／取消也要跑 `lifecycle.test.ts` |
+| `modules/billing/rework*.ts`、`modules/providers/settings.ts`、`migrations/t028_*`、`apps/web/src/views/ReworkView.vue` | `rework.test.ts`、`providers.test.ts`、`billing.test.ts`（需要 MinIO），再跑全部；動到 `billing/details.ts` 的重新產生或 `statements.ts` 的排除條件也要跑 `rework.test.ts` |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -146,7 +147,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 - 工單 `modules/work-orders`（表 work_orders、work_order_calls、work_order_equipment、work_order_assignments）。建立時存據點、客戶、報修人、現場聯絡人的**快照**，之後據點改址／改客戶、聯絡人異動都不影響舊工單；客戶快照為 NULL 即「客戶待確認」。狀態與類型代碼在 `work-orders/status.ts`，migration 的 CHECK 與其一致（有測試對照）。完工、取消、到場等狀態轉換是後續的票，要用 `completed_at`（完工時間，回修提示與月結歸期都讀它）。
 - 搜尋 `modules/search`：`GET /api/search?q=清水 冰箱`。比對規則在資料庫的 `app_search_normalize`、`app_equipment_matches`（t019_02）；搜尋是跨據點、聯絡人、設備的讀取模型，所以 search 的 repository 直接讀那幾張表，其他模組不要照做。
-- 回修提示的天數讀 `providers.rework_window_days`（預設 90，目前只能用擁有者連線改），邊界以注入的時鐘計算：完工時間在「現在 − N 天」（含）之後就提示。
+- 回修提示的天數讀 `providers.rework_window_days`（預設 90；負責人用 `PUT /api/providers/settings` 改，只開放這一個欄位給 app 角色，見 `migrations/t028_02_*`），邊界以注入的時鐘計算：完工時間在「現在 − N 天」（含）之後就提示。
 - 其他模組要在搜尋或履歷中讀工單，用 `work-orders/service.ts` 匯出的 `findOpenWorkOrders`、`findLatestWorkOrders`、`findReworkHints`（接收 tx，同 `findFile`）。
 
 ## 端對端測試（Playwright，#19）
@@ -219,3 +220,11 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 歸戶與歸期：客戶取工單建立時的快照，客戶待確認的工單看據點目前的客戶（之後補上客戶就進得了月結）；期別由完工日（取消日）與客戶結帳日（`period.ts`，31 = 月底）決定。月結單草稿 `POST /api/billing/statements/draft {customerId, month}`（month 是結帳日落在的那個月，同客戶同期別只有一張、可重跑）；確認 `/confirm {contentHash}`（重算後內容須與看到的相同，否則 409 `statement_outdated`）凍結 PDF、各列變「已列月結」；`/post` 整張入帳。有未授權（含客戶不同意）收費項目、客戶待確認的工單整張排除，列在 `GET /api/billing/pending`。
 - 授權之後才記的話：快照裡的授權狀態是凍結當下的，工單簽收後又記授權要重新凍結並簽收，計費明細才會反映；工單結束後 `lockOpenWorkOrder` 不再接受報價與授權，所以未授權的結束工單目前沒有補救路徑（見 decisions）。
 - PDF 共用寫字器在 `src/pdf/writer.ts`（服務單與月結單共用）。
+
+## 疑似回修與回修判定（#28）
+
+- 檔案放在 `modules/billing/rework*.ts`（表 rework_cases、billing_details.rework_waived，migration t028_01），因為判定的結果落在計費明細上、月結的排除條件也讀它；路由掛 `/api/rework`。標記 `PUT /api/rework/work-orders/:id {originalWorkOrderId}`（櫃檯，或被指派的技師；原工單須已完工、不能是自己；判定前可改連、判定後或明細已列月結後拒絕）；負責人專用：`GET /api/rework/pending`（待判定回修清單，含尚未完工的）、`GET /api/rework/work-orders/:id`（判定畫面：原工單的到場與用料、原工單計費明細的保固到期日、本工單計費明細）、`POST /api/rework/work-orders/:id/judgement {verdict: free|partial|regular, reason, waivedDetailIds?}`。
+- 判定要在工單已完工或取消（計費明細產生）後做，結論存在 rework_cases（`waived_lines` 是計費明細唯一鍵的來源紀錄 `種類:來源識別碼`），並立刻落在本工單未列月結的明細上（`rework_waived`、應收 0）；`regenerateBillingDetails` 重新產生時照結論標記，所以完工後修正、補簽收都不會讓標記消失。明細已列月結後不能再判定（只剩調整明細）。
+- 未判定的疑似回修整張工單不進月結草稿，列在 `GET /api/billing/pending`（reasons 含 `rework_pending`）。回修不收費的列不算未授權（`isUnauthorized`），部分收費時仍要收費的列照舊要授權。月結單上註記「不收費（回修保固）」。
+- 保固到期日是產生計費明細當時存下的（`warranty_expires_on`，來自報價快照裡價目表的保固天數），之後改價目表不影響。
+- 回修提示天數：`GET|PUT /api/providers/settings`（負責人，1–3650 天）；app 角色對 providers 只被授權更新 `rework_window_days` 這一欄（`migrations/t028_02_*`）。

@@ -17,6 +17,7 @@ import { maintenanceTaskRoutes } from './modules/maintenance/task-routes';
 import { priceListRoutes } from './modules/price-list/routes';
 import { quoteRoutes } from './modules/quotes/routes';
 import { billingRoutes } from './modules/billing/routes';
+import { reworkRoutes } from './modules/billing/rework-routes';
 import { serviceSheetRoutes, workOrderSheetRoutes } from './modules/service-sheets/routes';
 import { equipmentHistoryRoutes, technicianRoutes, visitRoutes, workOrderVisitRoutes } from './modules/visits/routes';
 
@@ -58,6 +59,7 @@ export function createApp({ sql, clock, storage, config }: AppDeps) {
   app.route('/api/service-sheets', serviceSheetRoutes(fileDeps));
   app.route('/api/maintenance-tasks', maintenanceTaskRoutes(fileDeps));
   app.route('/api/billing', billingRoutes(fileDeps));
+  app.route('/api/rework', reworkRoutes(authDeps));
 
   return app;
 }

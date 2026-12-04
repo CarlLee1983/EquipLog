@@ -8,6 +8,7 @@ import { findFile, readFileBytes, storeGeneratedFile } from '../files/service';
 import { isUnauthorized } from './details';
 import { periodEndingIn } from './period';
 import { renderStatementPdf } from './pdf';
+import { unjudgedWorkOrderIds } from './rework-repository';
 import {
   detailsOfStatement,
   findStatement,
@@ -63,8 +64,9 @@ export interface StatementLine {
   covered: boolean;
   contractId: string | null;
   receivable: number;
+  reworkWaived: boolean;
   warrantyExpiresOn: string | null;
-  /** 合約涵蓋時的註記；其餘為 null。 */
+  /** 合約涵蓋或回修判定不收費時的註記；其餘為 null。 */
   note: string | null;
 }
 
@@ -93,6 +95,9 @@ export interface StatementView {
 }
 
 export const COVERED_NOTE = '合約涵蓋、應收 0';
+export const REWORK_WAIVED_NOTE = '不收費（回修保固）';
+
+const noteOf = (d: DetailRow): string | null => (d.covered ? COVERED_NOTE : d.reworkWaived ? REWORK_WAIVED_NOTE : null);
 
 const lineOf = (d: DetailRow): StatementLine => ({
   id: d.id,
@@ -111,8 +116,9 @@ const lineOf = (d: DetailRow): StatementLine => ({
   covered: d.covered,
   contractId: d.contractId,
   receivable: d.receivable,
+  reworkWaived: d.reworkWaived,
   warrantyExpiresOn: d.warrantyExpiresOn,
-  note: d.covered ? COVERED_NOTE : null,
+  note: noteOf(d),
 });
 
 /** 明細依據點分組（依據點名稱、工單編號排序）。 */
@@ -166,7 +172,7 @@ const groupByWorkOrder = (details: DetailRow[]): Map<string, DetailRow[]> => {
 };
 
 /**
- * 重算草稿的成員：該客戶、完工日落在期間內、尚未列月結的明細；有未授權收費項目的工單整張排除。
+ * 重算草稿的成員：該客戶、完工日落在期間內、尚未列月結的明細；有未授權收費項目、或未判定的疑似回修的工單整張排除。
  * 草稿的內容完全由這個計算決定，所以重跑（與確認前的重算）結果一致。
  */
 async function syncDraftMembers(tx: Tx, statement: StatementRow): Promise<void> {
@@ -175,7 +181,8 @@ async function syncDraftMembers(tx: Tx, statement: StatementRow): Promise<void> 
   const inPeriod = candidates.filter(
     (d) => owners.get(d.id) === statement.customerId && d.billedOn >= statement.periodStart && d.billedOn <= statement.periodEnd,
   );
-  const included = [...groupByWorkOrder(inPeriod).values()].filter((group) => !group.some(isUnauthorized)).flat();
+  const unjudged = await unjudgedWorkOrderIds(tx);
+  const included = [...groupByWorkOrder(inPeriod).values()].filter((group) => !unjudged.has(group[0]!.workOrderId) && !group.some(isUnauthorized)).flat();
   await setDraftMembers(tx, statement.id, included.map((d) => d.id));
 }
 
@@ -302,29 +309,35 @@ export interface PendingItem {
   siteName: string;
   /** 歸戶的客戶；null 即客戶待確認。 */
   customer: { id: string; brandName: string } | null;
-  reasons: ('customer_pending' | 'unauthorized')[];
+  reasons: ('customer_pending' | 'unauthorized' | 'rework_pending')[];
   /** 造成「未授權」的收費項目。 */
   unauthorizedItems: { id: string; description: string; authorization: DetailRow['authorization']; standardAmount: number }[];
 }
 
-/** 待處理清單：尚未列月結、又因客戶待確認或有未授權收費項目而進不了月結的工單（整張列出）。 */
+/** 待處理清單：尚未列月結、又因客戶待確認、有未授權收費項目或未判定的疑似回修而進不了月結的工單（整張列出）。 */
 export function listPendingWorkOrders(deps: Deps, providerId: string): Promise<PendingItem[]> {
   return withProvider(deps.sql, providerId, async (tx) => {
     const details = await listUnbilledDetails(tx);
     const owners = await effectiveCustomers(tx, details);
+    const unjudged = await unjudgedWorkOrderIds(tx);
     const items: PendingItem[] = [];
     for (const group of groupByWorkOrder(details).values()) {
       const first = group[0]!;
       const customerId = owners.get(first.id) ?? null;
       const unauthorized = group.filter(isUnauthorized);
-      if (customerId !== null && unauthorized.length === 0) continue;
+      const reworkPending = unjudged.has(first.workOrderId);
+      if (customerId !== null && unauthorized.length === 0 && !reworkPending) continue;
       const customer = customerId === null ? null : await findCustomerIn(tx, customerId);
       items.push({
         workOrderId: first.workOrderId,
         workOrderNumber: first.workOrderNumber,
         siteName: first.siteName,
         customer: customer && { id: customer.id, brandName: customer.brandName },
-        reasons: [...(customerId === null ? (['customer_pending'] as const) : []), ...(unauthorized.length > 0 ? (['unauthorized'] as const) : [])],
+        reasons: [
+          ...(customerId === null ? (['customer_pending'] as const) : []),
+          ...(unauthorized.length > 0 ? (['unauthorized'] as const) : []),
+          ...(reworkPending ? (['rework_pending'] as const) : []),
+        ],
         unauthorizedItems: unauthorized.map((d) => ({ id: d.id, description: d.description, authorization: d.authorization, standardAmount: d.standardAmount })),
       });
     }
