@@ -166,6 +166,82 @@ describe('未判定的疑似回修不進月結', () => {
   });
 });
 
+describe('回修判定與月結確認共用工單列鎖', () => {
+  const waitForLockWait = async (queryLike: string) => {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const [waiting] = await h.admin`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE ${queryLike}`;
+      if (waiting.n > 0) return;
+      if (Date.now() > deadline) throw new Error(`沒有人在等鎖：${queryLike}`);
+      await Bun.sleep(20);
+    }
+  };
+
+  /** 在另一個交易持有 SQL 指定的列鎖，直到 release()；回傳「交易結束」的 promise。 */
+  function holdLock(query: (tx: any) => Promise<unknown>) {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let locked!: () => void;
+    const holding = new Promise<void>((resolve) => (locked = resolve));
+    const finished = h.admin.begin(async (tx) => {
+      await query(tx);
+      locked();
+      await gate;
+    });
+    return { holding, release, finished };
+  }
+
+  test('重新判定進行中（持有工單列鎖）時，確認會等它，之後依新結論重算而回 statement_outdated，不會用舊的應收確認', async () => {
+    const { s, original } = await seedOriginal();
+    const order = await followUp(s);
+    await mark(s.counter, order.workOrder.id, original.workOrder.id);
+    expect((await judge(s.ownerClient, order.workOrder.id, { verdict: 'regular', reason: '不同零件故障' })).status).toBe(200);
+    const seen = await draft(s.reconciler, s.customer.id, '2026-02');
+    expect(seen.totalReceivable).toBe(3000);
+    // 把判定卡在寫入結論：它已經鎖了工單列，等另一個交易放掉 rework_cases 那一列。
+    const blocker = holdLock((tx) => tx`SELECT work_order_id FROM rework_cases WHERE work_order_id = ${order.workOrder.id} FOR UPDATE`);
+    await blocker.holding;
+
+    const judging = judge(s.ownerClient, order.workOrder.id, { verdict: 'free', reason: '改判保固內' });
+    await waitForLockWait('%UPDATE rework_cases%');
+    const confirming = s.reconciler.post(`/api/billing/statements/${seen.id}/confirm`, { contentHash: seen.contentHash });
+    await waitForLockWait('%FROM work_orders%FOR UPDATE%');
+    blocker.release();
+    await blocker.finished;
+
+    expect((await judging).status).toBe(200);
+    const res = await confirming;
+    expect([res.status, await json(res)]).toEqual([409, { error: 'statement_outdated' }]);
+    expect((await json(await s.reconciler.get(`/api/billing/statements/${seen.id}`))).statement.status).toBe('draft');
+    expect((await detailsOf(s, order.workOrder.id)).map((d) => d.receivable)).toEqual([0, 0]);
+  });
+
+  test('確認進行中（持有工單列鎖）時，判定會等它，之後看到明細已列月結而回 details_locked，結論與金額不變', async () => {
+    const { s, original } = await seedOriginal();
+    const order = await followUp(s);
+    await mark(s.counter, order.workOrder.id, original.workOrder.id);
+    expect((await judge(s.ownerClient, order.workOrder.id, { verdict: 'regular', reason: '不同零件故障' })).status).toBe(200);
+    const seen = await draft(s.reconciler, s.customer.id, '2026-02');
+    // 把確認卡在鎖定各列：它已經鎖了工單列，等另一個交易放掉計費明細那一列。
+    const blocker = holdLock((tx) => tx`SELECT id FROM billing_details WHERE work_order_id = ${order.workOrder.id} FOR UPDATE`);
+    await blocker.holding;
+
+    const confirming = s.reconciler.post(`/api/billing/statements/${seen.id}/confirm`, { contentHash: seen.contentHash });
+    await waitForLockWait('%UPDATE billing_details%');
+    const judging = judge(s.ownerClient, order.workOrder.id, { verdict: 'free', reason: '改判保固內' });
+    await waitForLockWait('%FROM work_orders%FOR UPDATE%');
+    blocker.release();
+    await blocker.finished;
+
+    expect((await confirming).status).toBe(200);
+    const res = await judging;
+    expect([res.status, (await json(res)).error]).toEqual([409, 'details_locked']);
+    expect((await detailsOf(s, order.workOrder.id)).map((d) => [d.receivable, d.status])).toEqual([[1800, 'billed'], [1200, 'billed']]);
+  });
+});
+
 describe('回修判定', () => {
   test('只有負責人能判定與查看待判定清單與判定畫面', async () => {
     const { s, original } = await seedOriginal();

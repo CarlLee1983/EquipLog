@@ -215,8 +215,8 @@ const groupByWorkOrder = (details: DetailRow[]): Map<string, DetailRow[]> => {
  * 重算草稿的成員：該客戶、完工日落在期間內、尚未列月結的明細；有未授權收費項目、或未判定的疑似回修的工單整張排除。
  * 草稿的內容完全由這個計算決定，所以重跑（與確認前的重算）結果一致。
  */
-async function syncDraftMembers(tx: Tx, statement: StatementRow): Promise<void> {
-  const candidates = await listUnbilledDetails(tx, statement.customerId);
+async function syncDraftMembers(tx: Tx, statement: StatementRow, unbilled?: DetailRow[]): Promise<void> {
+  const candidates = unbilled ?? (await listUnbilledDetails(tx, statement.customerId));
   const owners = await effectiveCustomers(tx, candidates);
   const inPeriod = candidates.filter(
     (d) => owners.get(d.id) === statement.customerId && d.billedOn >= statement.periodStart && d.billedOn <= statement.periodEnd,
@@ -272,6 +272,23 @@ export function listProviderStatements(
 }
 
 /**
+ * 鎖住所有可能進這個客戶月結單的工單（依 id 排序），回傳鎖住之後重讀的未列月結明細。
+ * 鎖的過程中才完工的工單會出現在重讀結果裡，所以重複到沒有新的工單為止；之後草稿成員只從這份已鎖住的明細算。
+ */
+async function lockCandidateWorkOrders(tx: Tx, customerId: string): Promise<DetailRow[]> {
+  const locked = new Set<string>();
+  for (;;) {
+    const candidates = await listUnbilledDetails(tx, customerId);
+    const fresh = [...new Set(candidates.map((d) => d.workOrderId))].filter((id) => !locked.has(id)).sort();
+    if (fresh.length === 0) return candidates;
+    for (const workOrderId of fresh) {
+      await lockWorkOrder(tx, workOrderId);
+      locked.add(workOrderId);
+    }
+  }
+}
+
+/**
  * 確認月結單：在鎖住月結單後重算一次草稿，內容必須與呼叫端看到的 contentHash 相同（否則 statement_outdated），
  * 然後鎖定各列為「已列月結」並凍結 A4 PDF。沒有任何一列不能確認。
  */
@@ -280,10 +297,8 @@ export function confirmStatement(deps: StorageDeps, actor: Actor, id: string, co
     const statement = await lockStatement(tx, id);
     if (!statement) throw new BillingError('statement_not_found');
     if (statement.status !== 'draft') throw new BillingError('statement_not_draft');
-    // 先鎖住可能進這張月結單的工單：完工後的修正（重新簽收、記未簽收理由）與確認共用工單列鎖，確認算雜湊與鎖定各列之間內容不會被改。
-    const candidates = await listUnbilledDetails(tx, statement.customerId);
-    for (const workOrderId of [...new Set(candidates.map((d) => d.workOrderId))].sort()) await lockWorkOrder(tx, workOrderId);
-    await syncDraftMembers(tx, statement);
+    // 先鎖住可能進這張月結單的工單：完工後的修正（重新簽收、記未簽收理由）、回修判定與確認共用工單列鎖，確認算雜湊與鎖定各列之間內容不會被改。
+    await syncDraftMembers(tx, statement, await lockCandidateWorkOrders(tx, statement.customerId));
     const draft = await statementViewIn(tx, statement);
     if (draft.contentHash !== contentHash) throw new BillingError('statement_outdated');
     if (lineCount(draft) === 0) throw new BillingError('statement_empty');
