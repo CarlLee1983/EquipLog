@@ -394,7 +394,7 @@ export interface HistoryEntry {
   labor: LaborRow[];
 }
 
-/** 這台設備跨工單、跨技師的到場紀錄，新的在前；技師只能讀被指派過的據點上的設備。 */
+/** 這台設備跨工單、跨技師的到場紀錄，新的在前；技師只能讀目前被指派到未結工單的據點上的設備。 */
 export async function equipmentHistory(deps: Deps, providerId: string, viewer: Viewer, equipmentId: string): Promise<HistoryEntry[]> {
   const names = await accountNames(deps, providerId);
   return withProvider(deps.sql, providerId, async (tx) => {

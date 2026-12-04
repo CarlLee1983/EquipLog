@@ -144,7 +144,7 @@ export function equipmentRoutes(deps: AuthDeps) {
     return c.html(await renderStickerSheet(equipment.id));
   });
 
-  // 技師可在現場新增設備（只限指派過的據點）；編輯設備與據點、客戶仍是櫃檯的權限。
+  // 技師可在現場新增設備（只限目前被指派到未結工單的據點）；編輯設備與據點、客戶仍是櫃檯的權限。
   app.post('/', requireAuth(deps), requireRole('counter', 'technician'), async (c) => {
     const body = createBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);

@@ -377,7 +377,7 @@ export function getWorkOrderFor(deps: Deps, providerId: string, viewer: Viewer, 
   });
 }
 
-/** 讀該據點設備的履歷：看全部的角色一律可以，技師須被指派過這個據點的工單。 */
+/** 讀該據點設備的履歷：看全部的角色一律可以，技師須目前被指派到這個據點的未結工單。 */
 export async function mayReadSite(tx: Tx, viewer: Viewer, siteId: string): Promise<boolean> {
   return viewer.seesAll || isAssignedToSiteRow(tx, viewer.accountId, siteId);
 }

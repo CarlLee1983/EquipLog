@@ -313,11 +313,11 @@ export async function isAssigned(tx: Tx, accountId: string, workOrderId: string)
   return row !== undefined;
 }
 
-/** 帳號是否被指派過該據點的任何工單（不分狀態）；技師讀設備履歷的範圍。 */
+/** 帳號目前是否被指派到該據點的未結工單；技師讀設備履歷與在現場新增設備的範圍（工單完工、取消或改派後就失效）。 */
 export async function isAssignedToSite(tx: Tx, accountId: string, siteId: string): Promise<boolean> {
   const [row] = await tx`
     SELECT 1 AS found FROM work_order_assignments a JOIN work_orders w ON w.id = a.work_order_id
-    WHERE a.account_id = ${accountId} AND w.site_id = ${siteId}
+    WHERE a.account_id = ${accountId} AND w.site_id = ${siteId} AND NOT (w.status = ANY(${closedStatuses(tx)}))
     LIMIT 1`;
   return row !== undefined;
 }

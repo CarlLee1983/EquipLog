@@ -374,6 +374,30 @@ describe('設備履歷', () => {
   });
 });
 
+describe('技師讀設備履歷的範圍是目前指派的未結工單', () => {
+  test('工單完工、取消或改派給別人之後，原本被指派的技師讀不到該據點設備的履歷，也不能再新增設備；還有未結指派就讀得到', async () => {
+    const s = await seed();
+    const wo = await s.dispatched({ leadTechnicianId: s.strangerAccount.id, assistantTechnicianIds: [] });
+    const history = () => s.stranger.get(`/api/equipment/${s.bigFridge.id}/history`);
+    const addEquipment = () => s.stranger.post('/api/equipment', { siteId: s.site.id, categoryId: s.category });
+    expect([(await history()).status, (await addEquipment()).status]).toEqual([200, 201]);
+
+    const cancelled = await s.counter.post(`/api/work-orders/${wo.id}/cancel`, { reason: '客戶改期' });
+
+    expect(cancelled.status).toBe(200);
+    expect((await history()).status).toBe(403);
+    expect(await jsonOf(await s.stranger.get(`/api/equipment/${s.bigFridge.id}/parts`))).toEqual({ error: 'not_assigned' });
+    expect([(await addEquipment()).status, await jsonOf(await addEquipment())]).toEqual([403, { error: 'forbidden' }]);
+    expect((await s.counter.get(`/api/equipment/${s.bigFridge.id}/history`)).status).toBe(200);
+
+    const reassigned = await s.dispatched({ leadTechnicianId: s.strangerAccount.id, assistantTechnicianIds: [] });
+    expect((await history()).status).toBe(200);
+    const away = await s.counter.request('PUT', `/api/work-orders/${reassigned.id}/assignment`, { leadTechnicianId: s.technicianAccount.id, assistantTechnicianIds: [] });
+    expect(away.status).toBe(200);
+    expect((await history()).status).toBe(403);
+  });
+});
+
 describe('技師新增設備', () => {
   test('技師可在指派的據點新增設備並附銘牌照片；不能新增到沒指派過的據點', async () => {
     const s = await seed();
