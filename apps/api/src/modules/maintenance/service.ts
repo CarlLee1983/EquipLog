@@ -23,6 +23,7 @@ import {
 } from './repository';
 
 export { reassignScheduleEquipment } from './repository';
+export { reassignTaskEquipment } from './tasks-repository';
 export type { ItemType, ScheduleRow, TemplateItem, TemplateRow, TemplateVersion } from './repository';
 
 export type MaintenanceErrorCode =

@@ -5,7 +5,7 @@ import { listProviderTechnicians } from '../accounts/service';
 import { recordOperation } from '../audit/service';
 import { hasAnyRole, type Role } from '../auth/roles';
 import type { AuthDeps } from '../auth/service';
-import { CustomerError, getCustomer, getSite, type CustomerView, type SiteView } from '../customers/service';
+import { CustomerError, findCustomerIn, findSiteIn, getCustomer, getSite, type CustomerView, type SiteView } from '../customers/service';
 import { listProviderEquipment } from '../equipment/service';
 import { todayInTaipei } from '../maintenance/due-dates';
 import {
@@ -38,7 +38,7 @@ import {
 } from './repository';
 import { CLOSED_STATUSES, type WorkOrderKind, type WorkOrderStatus } from './status';
 
-export { reassignEquipment as reassignWorkOrderEquipment } from './repository';
+export { insertEquipmentLinks as linkWorkOrderEquipment, lockWorkOrder, reassignEquipment as reassignWorkOrderEquipment } from './repository';
 export type { PersonSnapshot, WorkOrderSummary } from './repository';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -231,6 +231,47 @@ export async function createWorkOrder(deps: Deps, actor: Actor, input: CreateWor
     });
     return view;
   });
+}
+
+export interface SystemWorkOrderInput {
+  kind: WorkOrderKind;
+  siteId: string;
+  equipmentIds: string[];
+  reportedText: string;
+  calledAt: Date;
+  scheduledStart: Date | null;
+  scheduledEnd: Date | null;
+  /** 巡檢異常另開的急修工單記下產生它的工單。 */
+  sourceWorkOrderId: string | null;
+}
+
+/**
+ * 在呼叫端的交易內建立「待派工」工單，給系統自己產生的工單用（每日定保、異常另開的急修）：沒有報修人與現場聯絡人，
+ * 據點與客戶快照取交易內目前的內容。設備屬於據點由呼叫端保證，操作紀錄也由呼叫端決定要不要寫。
+ */
+export async function createUnassignedWorkOrderInTx(tx: Tx, clock: Clock, providerId: string, input: SystemWorkOrderInput): Promise<WorkOrderRow> {
+  const site = await findSiteIn(tx, input.siteId);
+  if (!site) throw new WorkOrderError('site_not_found');
+  const customer = site.customerId === null ? null : await findCustomerIn(tx, site.customerId);
+  const created = await insertWorkOrder(tx, {
+    providerId,
+    kind: input.kind,
+    status: 'pending_dispatch',
+    siteId: site.id,
+    site: { name: site.name, address: site.address, phone: site.phone },
+    customer: customer && { id: customer.id, brandName: customer.brandName, taxId: customer.taxId, invoiceTitle: customer.invoiceTitle },
+    reportedText: input.reportedText,
+    reporter: null,
+    siteContact: null,
+    impact: null,
+    calledAt: input.calledAt,
+    scheduledStart: input.scheduledStart,
+    scheduledEnd: input.scheduledEnd,
+    sourceWorkOrderId: input.sourceWorkOrderId,
+    createdAt: clock.now(),
+  });
+  await insertEquipmentLinks(tx, providerId, created.id, input.equipmentIds);
+  return created;
 }
 
 export function getWorkOrder(deps: Deps, providerId: string, id: string): Promise<WorkOrderView> {

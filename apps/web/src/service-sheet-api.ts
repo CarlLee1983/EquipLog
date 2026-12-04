@@ -25,6 +25,7 @@ export interface HeldWorkOrder {
 export interface OpenWorkOrder {
   id: string;
   number: number;
+  kind: string;
   status: string;
   site: { name: string };
   reportedText: string;

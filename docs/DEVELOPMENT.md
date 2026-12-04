@@ -14,7 +14,7 @@ apps/api/                    Bun + Hono
   src/db/client.ts           createSql、Tx、isUniqueViolation
   src/db/tenant.ts           withProvider：交易內設定目前維保商（RLS）
   src/db/migrate.ts          migration 執行器；migrate-cli.ts 是指令入口
-  src/cli/admin.ts           管理指令（create-provider）
+  src/cli/admin.ts           管理指令（create-provider、generate-maintenance）
   src/modules/<模組>/        領域模組：routes.ts、service.ts、repository.ts、*.test.ts
   test/setup.ts              bun test preload：建立本 worktree 的測試資料庫並套用 migration
   test/support/              測試輔助（harness、clock、env）
@@ -109,7 +109,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | 型別檢查（api + web） | `bun run typecheck` |
 | 測試＋型別檢查 | `bun run check` |
 | 套用 migration 到開發庫 | `bun run migrate` |
-| 管理指令 | `bun run admin create-provider --name ... --owner-email ... --owner-name ...`（密碼用 `OWNER_PASSWORD`） |
+| 管理指令 | `bun run admin create-provider --name ... --owner-email ... --owner-name ...`（密碼用 `OWNER_PASSWORD`）；`bun run admin generate-maintenance`（每日定保產生，排程每天跑） |
 | web 開發伺服器 | `bun run --cwd apps/web dev` |
 | web 建置 | `bun run --cwd apps/web build` |
 | 端對端測試（Playwright） | `bun run e2e`（需要 postgres、minio 容器已起） |
@@ -127,7 +127,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/visits`、`migrations/t020_*`、`apps/web/src/views/TechView.vue` | `visits.test.ts`、`resend.test.ts`（需要 MinIO），再跑全部；動到 `modules/work-orders` 的指派或設備 POST 權限也要跑 `work-orders.test.ts`、`equipment.test.ts` |
 | `apps/web/src/offline`、`apps/web/vite.config.ts`（PWA）、`TechView.vue`、`HomeView.vue` 的登出 | `bun run e2e`（`offline.spec.ts`），再依 `docs/manual-checks/offline-ios.md` 在 iOS 實機驗收 |
 | `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
-| `modules/maintenance`、`migrations/t029_*` | `maintenance.test.ts`，再跑全部 |
+| `modules/maintenance`、`migrations/t029_*`、`migrations/t030_*` | `maintenance.test.ts`、`tasks.test.ts`（填照片結果用到 MinIO），再跑全部；動到 `work-orders` 的建立或 `equipment/relocation.ts` 也要跑 `work-orders.test.ts`、`relocation.test.ts` |
 | `modules/price-list`、`modules/quotes`、`migrations/t023_*`、`apps/web/src/views/QuoteView.vue` | `price-list.test.ts`、`quotes.test.ts`（授權憑證用到 MinIO），再跑全部；動到 `work-orders/service.ts` 的 `lockOpenWorkOrder` 或聯絡人解析也要跑 `work-orders.test.ts` |
 
 | `modules/service-sheets`、`modules/work-orders/lifecycle.ts`、`migrations/t021_*`、`assets/fonts` | `service-sheets.test.ts`、`lifecycle.test.ts`（需要 MinIO），再跑全部；動到 `modules/visits` 的寫入也要跑 `visits.test.ts` |
@@ -170,7 +170,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 ## 設備搬店與合併（#25）
 
 - `modules/equipment/relocation.ts`：`POST /api/equipment/:id/move {siteId}`（櫃檯）結束舊據點的期間、開始新據點的期間（表 `equipment_locations`，migration t025_01；`GET /api/equipment/:id/locations` 讀歷程），店內位置清空、別名保留，並在同一個交易內呼叫 `endCoverageOnMove`（搬移日＝台北時間今天）。設備建立時（`createEquipment`）一併寫第一段期間，每台設備至多一段未結束的期間（部分唯一索引）。
-- `POST /api/equipment/:id/merge {duplicateId}`（櫃檯）：保留網址上的設備，把被合併設備的工單關聯、檢查／用料／工時、合約成員、保養排程改指向它，再刪除被合併的設備與它的位置歷程；寫 `equipment.merged` 操作紀錄（前後內容與移動筆數）。各表的改指向函式由各自的模組匯出（`reassignWorkOrderEquipment`、`reassignVisitEquipment`、`reassignContractEquipment`、`reassignScheduleEquipment`）；**新資料表若有外鍵指向 `equipment`，要補上改指向，並更新 `relocation.test.ts` 的外鍵清單測試**。
+- `POST /api/equipment/:id/merge {duplicateId}`（櫃檯）：保留網址上的設備，把被合併設備的工單關聯、檢查／用料／工時、合約成員、保養排程與定保任務改指向它，再刪除被合併的設備與它的位置歷程；寫 `equipment.merged` 操作紀錄（前後內容與移動筆數）。各表的改指向函式由各自的模組匯出（`reassignWorkOrderEquipment`、`reassignVisitEquipment`、`reassignContractEquipment`、`reassignScheduleEquipment`、`reassignTaskEquipment`）；**新資料表若有外鍵指向 `equipment`，要補上改指向，並更新 `relocation.test.ts` 的外鍵清單測試**。
 - 合併的衝突：同一張工單／同一份合約／同一個排程兩台都在時只留保留的那台；同一次到場同一位技師兩台都記過工時時相加（超過單列 24 小時 409 `merge_labor_overflow`）；保留設備因此與別份合約涵蓋期間重疊 409 `merge_coverage_conflict`。兩筆互相合併時依 id 順序鎖列，不會死結。
 
 ## 保養範本與排程（#29）
@@ -178,6 +178,17 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 模組 `modules/maintenance`，路由 `/api/maintenance`（`/templates`、`/schedules`），讀寫都限負責人。範本修改（`PATCH /templates/:id`，name、items 可只帶一個）新增一個版本，版本表只增不刪；內容沒有實際變更不新增版本。項目類型 `check`／`number`（必有 `unit`、`min`、`max`）／`text`／`photo`，皆有 `required`。
 - 排程存 `template_id`（不綁版本，定保工單建立時才取當下的目前版本：`maintenance/repository.ts` 的 `findCurrentVersion`）。建立排程時鎖住合約列，檢查期間落在合約內（409 `period_outside_contract`）、設備都在該合約內且涵蓋整段排程期間（409 `equipment_not_in_contract`，body 帶 `equipmentIds`）。
 - 到期日是純函式 `maintenance/due-dates.ts` 的 `dueDates`：起始日 + k × 週期，每個都從起始日算，當月沒有該日取月底；`GET /schedules/:id/due-dates` 預設從台北時間的今天（含）列到排程結束日，可帶 `from`、`to`。
+
+## 定保每日產生與巡檢（#30）
+
+- 每日產生作業 `maintenance/generation.ts` 的 `generateMaintenanceTasks(deps, providerId)`：範圍＝台北時間今天（含）到今天＋N 天（含），N 是 `providers.maintenance_horizon_days`（預設 14，目前只能用擁有者連線改，同 `rework_window_days`）。對每個（排程、設備、到期日）：任務唯一鍵 `(schedule_id, equipment_id, due_on)` 已存在就略過（任務列永遠留著，所以**被取消的定保工單不會被重新產生**）；設備在到期日不在**排程所屬合約**涵蓋內也略過（`skippedUncovered`）。同據點同到期日合併成一張 `preventive` 工單（待派工、約定時段＝到期日當天，所以技師的「今日指派」從到期日起才出現）；同一天稍後才新增的排程，併進同據點同到期日「還沒到場」的定保工單。任務複製建立當下的範本版本（名稱、項目），之後範本修改不影響。整個作業是一個交易，用 `pg_advisory_xact_lock` 以維保商為單位排隊，重跑與並行都不會多出任務。
+- 觸發：`POST /api/maintenance/generation`（負責人，只動自己的維保商）；定時作業用 `bun run admin generate-maintenance`（走擁有者連線列出所有維保商，逐一以 app 連線執行；某家失敗只影響它自己、結束碼 1）。**每天排程執行一次**（cron 或 compose 的排程容器），部署方式尚未決定。產生作業不寫操作紀錄（系統動作沒有操作者；`operation_log.actor_account_id` 必填）。
+- 任務與檢查：`GET /api/maintenance-tasks?workOrderId=`（權限同工單：看全部的角色、被指派的技師）回任務、複製的項目與各項結果、`abnormal`、`warning`；`PUT /api/maintenance-tasks/:id/results` body `{results:[{index, value}]}`（技師角色且須被指派、工單未結；同一項重記即覆寫；整批通過驗證才寫入）。value 依項目類型：check 布林、number 數字、text 非空字串、photo 已上傳的檔案 id 陣列。**數值超出 `[min, max]`（含邊界內為正常）寫入時就標 `abnormal`**，用任務複製的項目範圍。必填項目目前**不**阻擋完工，也不納入服務單快照。
+- 警示：`GET /api/maintenance-tasks/warnings`（櫃檯、負責人）列出「還沒到場（待派工／已派工）的定保工單上，設備在到期日已不在排程合約內」的任務；任務檢視的 `warning` 同規則。取消工單由櫃檯決定（既有 `/cancel`），取消或開始到場後警示消失。
+- 異常開急修：`POST /api/maintenance-tasks/:id/emergency-work-order`（櫃檯、負責人，body 可帶 `reportedText`，省略則列出異常項目與範圍）建 `emergency` 待派工工單，帶設備目前的據點，**`work_orders.source_work_order_id` 記來源工單**（API 的 `sourceWorkOrderId`）。每個任務最多一張（409 `follow_up_exists`，body 帶 `workOrderId`；沒有異常結果 409 `no_abnormal_result`），鎖來源工單排隊；寫操作紀錄 `work_order.created`。來源工單已結束也能開。
+- 系統自己產生的工單用 `work-orders/service.ts` 的 `createUnassignedWorkOrderInTx(tx, clock, providerId, input)`（交易內、待派工、據點與客戶取交易內目前的內容）。
+- 合併設備（#25）：`reassignTaskEquipment` 把任務改指向保留的設備；保留的設備在同排程同到期日已有任務時捨棄被合併的那筆（連同結果），`equipment.merged` 的 `moved` 帶 `maintenanceTasks`、`maintenanceTasksDropped`。
+- Web：負責人 `/maintenance` 的「立即產生」、櫃檯 `/work-orders` 的定保警示與「定保檢查」（唯讀、可從異常開急修）、技師 `/tech` 的「定保檢查」（`MaintenanceTasksPanel.vue`，**需要連線，未接離線草稿**）。
 
 ## 價目表、報價與授權（#23）
 

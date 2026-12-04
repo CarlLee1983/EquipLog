@@ -12,5 +12,8 @@ export const CLOSED_STATUSES: readonly WorkOrderStatus[] = ['completed', 'cancel
 export const HOLD_REASONS = ['waiting_parts', 'awaiting_quote_approval', 'awaiting_callback'] as const;
 export type HoldReason = (typeof HOLD_REASONS)[number];
 
+/** 還沒有任何到場的狀態（第一次到場才會轉為處理中）；「已產生但未到場」的判斷用它。 */
+export const UNVISITED_STATUSES: readonly WorkOrderStatus[] = ['pending_dispatch', 'dispatched'];
+
 export const ASSIGNMENT_ROLES = ['lead', 'assistant'] as const;
 export type AssignmentRole = (typeof ASSIGNMENT_ROLES)[number];

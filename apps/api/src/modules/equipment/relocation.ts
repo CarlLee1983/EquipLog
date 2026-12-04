@@ -1,11 +1,11 @@
-import { isCheckViolation, isExclusionViolation } from '../../db/client';
+import { isCheckViolation, isExclusionViolation, type Tx } from '../../db/client';
 import { withProvider } from '../../db/tenant';
 import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
 import { endCoverageOnMove, reassignContractEquipment } from '../contracts/service';
 import { lockSite } from '../customers/service';
 import { todayInTaipei } from '../maintenance/due-dates';
-import { reassignScheduleEquipment } from '../maintenance/service';
+import { reassignScheduleEquipment, reassignTaskEquipment } from '../maintenance/service';
 import { reassignVisitEquipment } from '../visits/service';
 import { reassignWorkOrderEquipment } from '../work-orders/service';
 import {
@@ -56,9 +56,14 @@ export function moveEquipment(deps: Deps, actor: Actor, id: string, siteId: stri
   });
 }
 
+async function mergedTasks(tx: Tx, fromId: string, toId: string) {
+  const { moved, dropped } = await reassignTaskEquipment(tx, fromId, toId);
+  return { maintenanceTasks: moved, maintenanceTasksDropped: dropped };
+}
+
 /**
- * 合併重複的設備：保留 keepId，把 duplicateId 的工單關聯、到場紀錄（檢查、用料、工時）、合約成員與保養排程
- * 移到保留的設備上，再刪除被合併的設備（它的位置歷程一併刪除，內容留在操作紀錄）。
+ * 合併重複的設備：保留 keepId，把 duplicateId 的工單關聯、到場紀錄（檢查、用料、工時）、合約成員、保養排程與定保任務
+ * 移到保留的設備上（保留的設備在同一排程同一到期日已有任務時，被合併的那筆任務連同檢查結果捨棄），再刪除被合併的設備（它的位置歷程一併刪除，內容留在操作紀錄）。
  * 引用設備的新資料表要在這裡補上改指向，test/relocation.test.ts 會掃描外鍵確認沒有漏。
  */
 export async function mergeEquipment(deps: Deps, actor: Actor, keepId: string, duplicateId: string): Promise<EquipmentRow> {
@@ -74,6 +79,7 @@ export async function mergeEquipment(deps: Deps, actor: Actor, keepId: string, d
         ...(await reassignVisitEquipment(tx, duplicateId, keepId)),
         contracts: await reassignContractEquipment(tx, duplicateId, keepId),
         schedules: await reassignScheduleEquipment(tx, duplicateId, keepId),
+        ...(await mergedTasks(tx, duplicateId, keepId)),
       };
       await deleteEquipment(tx, duplicateId);
 
