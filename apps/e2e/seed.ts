@@ -16,7 +16,7 @@ try {
 
 const admin = createSql(e2eAdminUrl, { max: 1 });
 try {
-  await runMigrations(admin, { appRolePassword: e2eAppPassword });
+  await runMigrations(admin, { appRolePassword: e2eAppPassword, clock: systemClock });
   const now = systemClock.now();
   const at = (offsetMs: number) => new Date(now.getTime() + offsetMs);
 

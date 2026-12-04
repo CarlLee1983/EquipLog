@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { MIGRATION_FILE_PATTERN, listMigrationFiles, runMigrations } from '../../src/db/migrate';
 import { ROLES } from '../../src/modules/auth/roles';
 import { getAdminSql } from '../support/harness';
+import { createTestClock } from '../support/clock';
 import { testAppPassword } from '../support/env';
 
 describe('migration', () => {
@@ -25,7 +26,7 @@ describe('migration', () => {
   });
 
   test('已套用的 migration 重跑不會再套用任何檔案', async () => {
-    const applied = await runMigrations(getAdminSql(), { appRolePassword: testAppPassword });
+    const applied = await runMigrations(getAdminSql(), { appRolePassword: testAppPassword, clock: createTestClock() });
     expect(applied).toEqual([]);
   });
 
@@ -34,8 +35,12 @@ describe('migration', () => {
     const dir = await mkdtemp(join(tmpdir(), 'mig-'));
     await Bun.write(join(dir, 't000_01_early.sql'), 'CREATE TABLE IF NOT EXISTS mig_probe (id int);');
     try {
-      const applied = await runMigrations(admin, { appRolePassword: testAppPassword, dir });
+      const clock = createTestClock(new Date('2031-03-01T08:00:00Z'));
+      const applied = await runMigrations(admin, { appRolePassword: testAppPassword, clock, dir });
       expect(applied).toEqual(['t000_01_early.sql']);
+      // 套用時間由注入的時鐘寫入，不用資料庫的 now()。
+      const [record] = await admin`SELECT applied_at FROM schema_migrations WHERE name = 't000_01_early.sql'`;
+      expect(record.applied_at.toISOString()).toBe('2031-03-01T08:00:00.000Z');
       const [row] = await admin`SELECT to_regclass('public.mig_probe') AS t`;
       expect(row.t).toBe('mig_probe');
     } finally {

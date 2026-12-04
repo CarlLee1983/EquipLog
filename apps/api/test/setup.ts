@@ -1,3 +1,4 @@
+import { systemClock } from '../src/clock';
 import { runMigrations } from '../src/db/migrate';
 import { createSql } from '../src/db/client';
 import { maintenanceUrl, testAdminUrl, testAppPassword, testDbName } from './support/env';
@@ -15,7 +16,7 @@ try {
 
 const admin = createSql(testAdminUrl, { max: 1 });
 try {
-  await runMigrations(admin, { appRolePassword: testAppPassword });
+  await runMigrations(admin, { appRolePassword: testAppPassword, clock: systemClock });
 } finally {
   await admin.close();
 }

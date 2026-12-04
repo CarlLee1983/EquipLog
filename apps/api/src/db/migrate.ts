@@ -1,5 +1,6 @@
 import { readdir } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { Clock } from '../clock';
 import type { Sql } from './client';
 
 export const APP_ROLE = 'equiplog_app';
@@ -35,7 +36,7 @@ async function ensureAppRole(admin: Sql, password: string): Promise<void> {
 /** 依檔名順序套用尚未套用的 migration，回傳這次套用的檔名。整批在同一個交易內，任一檔失敗就全部回復。 */
 export async function runMigrations(
   admin: Sql,
-  options: { appRolePassword: string; dir?: string },
+  options: { appRolePassword: string; clock: Clock; dir?: string },
 ): Promise<string[]> {
   await ensureAppRole(admin, options.appRolePassword);
   const files = await listMigrationFiles(options.dir);
@@ -43,13 +44,13 @@ export async function runMigrations(
   await admin.begin(async (lock) => {
     // 同一個資料庫同時只允許一個 migration 在跑。
     await lock`SELECT pg_advisory_xact_lock(hashtext('equiplog-migrate'))`;
-    await lock.unsafe('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())');
+    await lock.unsafe('CREATE TABLE IF NOT EXISTS schema_migrations (name text PRIMARY KEY, applied_at timestamptz NOT NULL)');
     const done = new Set((await lock`SELECT name FROM schema_migrations`).map((r: { name: string }) => r.name));
     for (const file of files) {
       if (done.has(file)) continue;
       const body = await Bun.file(join(options.dir ?? DEFAULT_MIGRATIONS_DIR, file)).text();
       await lock.unsafe(body);
-      await lock`INSERT INTO schema_migrations (name) VALUES (${file})`;
+      await lock`INSERT INTO schema_migrations (name, applied_at) VALUES (${file}, ${options.clock.now()})`;
       applied.push(file);
     }
   });
