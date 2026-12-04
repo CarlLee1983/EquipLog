@@ -237,3 +237,12 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 月結確認（`billing/statements.ts` 的 `confirmStatement`）在重算雜湊前先鎖住該客戶所有未列月結明細所屬的工單（依 id 排序），與上述修正共用工單列鎖，所以修正還沒提交時確認會等它，算出的內容不會在雜湊與鎖定各列之間被改。
 - **確認後的錯誤只能建調整明細**：表 `billing_adjustments`（migration t027_01，只增不刪、確認後由 trigger 擋改動，只剩 billed → posted）。`POST /api/billing/details/:id/adjustments {amount, reason}`（對帳人員與負責人）：原列須已列月結（否則 409 `detail_not_billed`），金額為非 0 整數（正或負），歸給原月結單的客戶，寫操作紀錄 `billing_adjustment.created`。`GET /api/billing/work-orders/:id/details` 另回 `adjustments`。
 - 「下一期」的判定：調整收進「同客戶、原月結單期間迄日之後、最早的一張草稿」（`adjustments-repository.ts` 的 `eligibleAdjustments`）；草稿重跑或確認時重算，更早的草稿出現就轉過去，已確認的期別不再收。月結單上的調整是 `kind: 'adjustment'` 的一列（`adjustsDetailId` 連回原列、`note` 寫原列名稱、金額可為負），計入據點小計與合計、PDF 印「調整金額」。
+
+### Code review 修正（整合分支 review-fixes）
+
+- 計費：報價沒有對應項目的用料／工資／到場費（先做先記）以價目表標準價計價並固定「未授權」（價目表也沒有的用料與工資單價 0；到場費報價與價目表都沒有就不產生），整張工單排除在月結外並列入待處理清單；實際用量（同一報價項目對到的紀錄加總、到場費為次數）超過報價數量時該報價項目的整列未授權。快照 `schemaVersion` 3、`billing_details.quote_line_id` 可為 NULL（t031_01）。
+- 據點改掛客戶（`equipment/relocation.ts` 的 `changeSite`，路由改呼叫它）時，據點上設備的舊合約涵蓋在同一交易於當天結束。合約修改（`changeContract`）後若有排程超出新期間或設備清單，整筆回復並回 409 `schedules_outside_contract`。
+- 月結確認以 `lockCandidateWorkOrders` 鎖住重讀後的候選工單，與回修判定、完工後修正共用工單列鎖。
+- 完工後（月結確認前）更正：用料 `PATCH /api/visits/:id/parts/:partId`、工時 `PATCH /api/visits/:id/labor`、檢查 `PATCH /api/visits/:id/inspections/:inspectionId`，櫃檯與負責人，操作紀錄 `visit_part|visit_labor|visit_inspection.corrected`。
+- 技師讀設備履歷與在現場新增設備的範圍是「目前被指派、且工單未結」的據點。
+- 模組相依由 `test/architecture.test.ts` 守住：不 import 別的模組的 repository、work-orders 不 import billing（work-orders 的 `billing_locked` 旗標由月結確認寫入，完工後的計費明細產生由 `app.ts` 組成 `AfterClose`）。routes 共用的 `readJson`、`actorOf` 在 `src/http.ts`，web 的 `ok` 在 `api.ts`。
