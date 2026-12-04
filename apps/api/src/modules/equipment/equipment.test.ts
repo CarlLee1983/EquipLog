@@ -211,7 +211,7 @@ describe('建立與編輯設備', () => {
 
     const log = (await json(await owner.get('/api/operation-log'))).entries.filter((e: any) => /^equipment/.test(e.action));
 
-    expect(log.map((e: any) => e.action).sort()).toEqual(['equipment.created', 'equipment.updated', 'equipment_category.created', 'equipment_category.updated']);
+    expect(log.map((e: any) => e.action)).toEqual(['equipment_category.updated', 'equipment.updated', 'equipment.created', 'equipment_category.created']);
     const updated = log.find((e: any) => e.action === 'equipment.updated');
     expect(updated).toMatchObject({ targetId: equipment.id, before: { brand: '冠楷' }, after: { brand: '東元' } });
   });
@@ -294,6 +294,22 @@ describe('建立與編輯設備', () => {
   });
 });
 
+describe('列表順序（建立順序，時鐘固定時也確定）', () => {
+  test('種類與設備列表依建立順序回傳，與名稱、識別碼無關', async () => {
+    const { owner, counter, site, category } = await setup();
+    const names = ['丙', '乙', '甲', '戊', '丁'];
+    for (const name of names) await createCategory(owner, name);
+    const ids: string[] = [];
+    for (const brand of ['Z', 'Y', 'X', 'W', 'V']) ids.push((await createEquipment(counter, { siteId: site.id, categoryId: category.id, brand })).equipment.id);
+
+    const categories = (await json(await owner.get('/api/equipment-categories'))).categories;
+    expect(categories.map((c: any) => c.name)).toEqual(['冷凍櫃', ...names]);
+    const list = (await json(await counter.get(`/api/equipment?siteId=${site.id}`))).equipment;
+    expect(list.map((e: any) => e.id)).toEqual(ids);
+    expect(list.map((e: any) => e.brand)).toEqual(['Z', 'Y', 'X', 'W', 'V']);
+  });
+});
+
 describe('重複提醒（提醒但不阻擋）', () => {
   test('同據點同品牌加型號（忽略大小寫與前後空白）：仍建立成功，回提醒並指出既有設備', async () => {
     const { counter, site, category } = await setup();
@@ -360,11 +376,11 @@ describe('重複提醒（提醒但不阻擋）', () => {
     ]);
 
     const edited = await json(await counter.request('PATCH', `/api/equipment/${second.id}`, { serialNumber: 'S1' }));
-    expect(edited.warnings).toEqual([{ code: 'duplicate_serial', equipmentIds: [first.id, both.equipment.id].sort() }]);
+    expect(edited.warnings).toEqual([{ code: 'duplicate_serial', equipmentIds: [first.id, both.equipment.id] }]);
     const self = await json(await counter.request('PATCH', `/api/equipment/${first.id}`, { location: '前場' }));
     expect(self.warnings).toEqual([
       { code: 'duplicate_brand_model', equipmentIds: [both.equipment.id] },
-      { code: 'duplicate_serial', equipmentIds: [second.id, both.equipment.id].sort() },
+      { code: 'duplicate_serial', equipmentIds: [second.id, both.equipment.id] },
     ]);
   });
 });
