@@ -131,7 +131,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/price-list`、`modules/quotes`、`migrations/t023_*`、`apps/web/src/views/QuoteView.vue` | `price-list.test.ts`、`quotes.test.ts`（授權憑證用到 MinIO），再跑全部；動到 `work-orders/service.ts` 的 `lockOpenWorkOrder` 或聯絡人解析也要跑 `work-orders.test.ts` |
 
 | `modules/service-sheets`、`modules/work-orders/lifecycle.ts`、`migrations/t021_*`、`assets/fonts` | `service-sheets.test.ts`、`lifecycle.test.ts`（需要 MinIO），再跑全部；動到 `modules/visits` 的寫入也要跑 `visits.test.ts` |
-| `modules/billing`、`modules/service-sheets/charges.ts`、`migrations/t026_*`、`apps/web/src/views/BillingView.vue`、`src/pdf` | `billing.test.ts`、`period.test.ts`、`charges.test.ts`、`service-sheets.test.ts`（需要 MinIO），再跑全部；動到 `work-orders/lifecycle.ts` 的完工／取消也要跑 `lifecycle.test.ts` |
+| `modules/billing`、`modules/service-sheets/charges.ts`、`migrations/t026_*`、`migrations/t027_*`、`apps/web/src/views/BillingView.vue`、`src/pdf` | `billing.test.ts`、`post-completion.test.ts`、`period.test.ts`、`charges.test.ts`、`service-sheets.test.ts`（需要 MinIO），再跑全部；動到 `work-orders/lifecycle.ts` 的完工／取消也要跑 `lifecycle.test.ts`；動到 `lockCorrectableWorkOrder`、用料更正（`modules/visits`）或授權也要跑 `visits.test.ts`、`quotes.test.ts` |
 | `modules/billing/rework*.ts`、`modules/providers/settings.ts`、`migrations/t028_*`、`apps/web/src/views/ReworkView.vue` | `rework.test.ts`、`providers.test.ts`、`billing.test.ts`（需要 MinIO），再跑全部；動到 `billing/details.ts` 的重新產生或 `statements.ts` 的排除條件也要跑 `rework.test.ts` |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
@@ -218,7 +218,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 收費項目（`service-sheets/charges.ts` 的 `deriveCharges`，純函式）：用料依名稱對報價的料件項目、工時取報價第一個工資項目（單價每小時、每列四捨五入）、到場費每次到場一筆取報價第一個到場費項目、報價的「其他」項目照收；報價裡沒有對應項目的紀錄沒有價格、不列為收費項目；沒有任何到場（到場前取消）一筆都不產生。
 - 涵蓋：依來源紀錄的到場日（台北日期）與設備查 `contracts/service.ts` 的 `coverageOn`，對應工資／料件／到場費三個開關；「其他」項目與沒有設備的到場費不涵蓋。涵蓋的列標準金額照列、應收 0。規格故事 48：涵蓋（應收 0）的項目不算未授權（`details.ts` 的 `isUnauthorized`）。
 - 歸戶與歸期：客戶取工單建立時的快照，客戶待確認的工單看據點目前的客戶（之後補上客戶就進得了月結）；期別由完工日（取消日）與客戶結帳日（`period.ts`，31 = 月底）決定。月結單草稿 `POST /api/billing/statements/draft {customerId, month}`（month 是結帳日落在的那個月，同客戶同期別只有一張、可重跑）；確認 `/confirm {contentHash}`（重算後內容須與看到的相同，否則 409 `statement_outdated`）凍結 PDF、各列變「已列月結」；`/post` 整張入帳。有未授權（含客戶不同意）收費項目、客戶待確認的工單整張排除，列在 `GET /api/billing/pending`。
-- 授權之後才記的話：快照裡的授權狀態是凍結當下的，工單簽收後又記授權要重新凍結並簽收，計費明細才會反映；工單結束後 `lockOpenWorkOrder` 不再接受報價與授權，所以未授權的結束工單目前沒有補救路徑（見 decisions）。
+- 授權之後才記的話：快照裡的授權狀態是凍結當下的，工單簽收後又記授權要重新凍結並簽收，計費明細才會反映；#27 起結束的工單在月結確認前可補記授權（見下一節）。
 - PDF 共用寫字器在 `src/pdf/writer.ts`（服務單與月結單共用）。
 
 ## 疑似回修與回修判定（#28）
@@ -228,3 +228,12 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 未判定的疑似回修整張工單不進月結草稿，列在 `GET /api/billing/pending`（reasons 含 `rework_pending`）。回修不收費的列不算未授權（`isUnauthorized`），部分收費時仍要收費的列照舊要授權。月結單上註記「不收費（回修保固）」。
 - 保固到期日是產生計費明細當時存下的（`warranty_expires_on`，來自報價快照裡價目表的保固天數），之後改價目表不影響。
 - 回修提示天數：`GET|PUT /api/providers/settings`（負責人，1–3650 天）；app 角色對 providers 只被授權更新 `rework_window_days` 這一欄（`migrations/t028_02_*`）。
+
+## 完工後修正與調整明細（#27）
+
+- **月結確認前的修正**（規格故事 50、58、62）：`work-orders/service.ts` 的 `lockCorrectableWorkOrder(tx, id, assignedTo?)` 鎖住工單，未結、或已結束但明細還沒有任何一列已列月結的都放行，否則 409 `billing_locked`；`quotes/service.ts` 的 `recordAuthorization`（補記授權）與 `visits/service.ts` 的 `correctPartQuantity`（`PATCH /api/visits/:id/parts/:partId {quantity}`，櫃檯與負責人）、`service-sheets/service.ts` 的 `waiveSignature` 共用它。報價本身（`reviseQuote`）結束後仍擋（`lockOpenWorkOrder`）。
+- 更正用料走 `refreshAfterEdit`：最新版已簽收就開下一版未簽收的版本；工單已結束時 `refreshAfterEdit` 也會從目前最後可計費的版本重算計費明細。補記授權**不**自動開新版本（同 #26）：之後技師重新凍結＋簽收，或櫃檯 `POST /api/work-orders/:id/service-sheets/waive-signature {reason}` 對最新內容記未簽收理由。兩條路徑都呼叫 `regenerateBillingDetails`，以同一唯一鍵覆蓋（id 不變、不重複）。
+- 「最後可計費的版本」＝版次最大、且已簽收或已記未簽收理由（`service_sheet_versions.unsigned_reason`，migration t027_01）；`service-sheets/repository.ts` 的 `latestBillableVersion`、`service-sheets/service.ts` 的 `lastBillableSheet`。簽收時清掉理由；版本內容再變動（`updateDraft`）也清掉，計費明細回到前一個可計費的版本。完工時記的未簽收理由仍在 `work_orders.unsigned_reason`，不產生明細；之後櫃檯可對最新內容 `waive-signature` 才產生。
+- 月結確認（`billing/statements.ts` 的 `confirmStatement`）在重算雜湊前先鎖住該客戶所有未列月結明細所屬的工單（依 id 排序），與上述修正共用工單列鎖，所以修正還沒提交時確認會等它，算出的內容不會在雜湊與鎖定各列之間被改。
+- **確認後的錯誤只能建調整明細**：表 `billing_adjustments`（migration t027_01，只增不刪、確認後由 trigger 擋改動，只剩 billed → posted）。`POST /api/billing/details/:id/adjustments {amount, reason}`（對帳人員與負責人）：原列須已列月結（否則 409 `detail_not_billed`），金額為非 0 整數（正或負），歸給原月結單的客戶，寫操作紀錄 `billing_adjustment.created`。`GET /api/billing/work-orders/:id/details` 另回 `adjustments`。
+- 「下一期」的判定：調整收進「同客戶、原月結單期間迄日之後、最早的一張草稿」（`adjustments-repository.ts` 的 `eligibleAdjustments`）；草稿重跑或確認時重算，更早的草稿出現就轉過去，已確認的期別不再收。月結單上的調整是 `kind: 'adjustment'` 的一列（`adjustsDetailId` 連回原列、`note` 寫原列名稱、金額可為負），計入據點小計與合計、PDF 印「調整金額」。

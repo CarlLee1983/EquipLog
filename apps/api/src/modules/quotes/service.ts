@@ -8,6 +8,7 @@ import { findPriceItem } from '../price-list/service';
 import {
   getWorkOrder,
   loadSiteContext,
+  lockCorrectableWorkOrder,
   lockOpenWorkOrder,
   readableWorkOrder,
   resolvePerson,
@@ -248,6 +249,8 @@ export async function listAuthorizers(deps: Deps, providerId: string, viewer: Vi
  * 記錄客戶方對「報價版本 × 項目」的授權。櫃檯（含負責人）可用任何方式；只有技師角色的帳號只能記「現場簽名」，
  * 而且須被指派到這張工單。授權人存快照（從聯絡人挑選或手打），之後聯絡人異動不影響。
  * 同一項目可再記一筆，以最後一筆為準；項目屬於哪個版本由項目決定，舊版本的項目也能記（記的是當時談的那一版）。
+ * 工單完工或取消後、月結單確認前仍可補記（請款前先補齊）；補記不會自動開新的服務單版本，
+ * 之後由技師重新凍結簽收、或由櫃檯記未簽收理由，計費明細才會反映。已列月結的工單回 billing_locked。
  */
 export async function recordAuthorization(
   deps: Deps,
@@ -261,7 +264,7 @@ export async function recordAuthorization(
   const authorizer = await resolveAuthorizer(deps, actor.providerId, workOrderId, input.authorizer);
   const now = deps.clock.now();
   return withProvider(deps.sql, actor.providerId, async (tx) => {
-    await lockOpenWorkOrder(tx, workOrderId, mayUseAnyMethod ? undefined : actor.account.id);
+    await lockCorrectableWorkOrder(tx, workOrderId, mayUseAnyMethod ? undefined : actor.account.id);
     const line = await findLineOfWorkOrder(tx, workOrderId, input.lineId);
     if (!line) throw new QuoteError('line_not_found');
     if (input.evidenceFileId !== null && !(await findFile(tx, input.evidenceFileId))) throw new QuoteError('evidence_not_found');

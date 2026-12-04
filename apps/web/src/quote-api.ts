@@ -104,3 +104,26 @@ export async function recordAuthorization(workOrderId: string, body: Record<stri
 }
 
 export const printUrl = (workOrderId: string, version: number) => `/api/work-orders/${workOrderId}/quote/print?version=${version}`;
+
+export interface VisitPart {
+  id: string;
+  visitId: string;
+  name: string;
+  quantity: number;
+  unit: string | null;
+}
+
+/** 工單各次到場記錄的用料（完工後修正數量用）。 */
+export async function fetchVisitParts(workOrderId: string): Promise<VisitPart[]> {
+  const { visits } = await (await ok(await send('GET', `/api/work-orders/${workOrderId}/visits`))).json();
+  return visits.flatMap((visit: { parts: VisitPart[] }) => visit.parts);
+}
+
+/** 完工後（月結確認前）更正用料數量：產生新的服務單版本，等簽收或記未簽收理由後計費明細才更新。 */
+export async function correctPart(part: VisitPart, quantity: number): Promise<void> {
+  await ok(await send('PATCH', `/api/visits/${part.visitId}/parts/${part.id}`, { quantity }));
+}
+
+export async function waiveSignature(workOrderId: string, reason: string): Promise<void> {
+  await ok(await send('POST', `/api/work-orders/${workOrderId}/service-sheets/waive-signature`, { reason }));
+}

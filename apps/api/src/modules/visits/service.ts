@@ -1,6 +1,7 @@
 import { withProvider } from '../../db/tenant';
 import type { Tx } from '../../db/client';
 import { listProviderAccounts } from '../accounts/service';
+import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
 import { findEquipment } from '../equipment/service';
 import { findFile } from '../files/service';
@@ -8,6 +9,7 @@ import {
   WorkOrderError,
   assignedAccountIds,
   findWorkOrderSummaries,
+  lockCorrectableWorkOrder,
   lockWorkOrderForVisit,
   mayReadSite,
   readableWorkOrder,
@@ -20,6 +22,7 @@ import { technicianViews, toViews, type VisitTechnician, type VisitView } from '
 import {
   crewOf,
   findInspectionByRequest,
+  findPart,
   findPartByRequest,
   findVisit,
   findVisitByRequest,
@@ -31,6 +34,7 @@ import {
   laborOfEquipment,
   listVisitsOfWorkOrder,
   partsOfEquipment,
+  updatePartQuantity,
   updatePeriod,
   upsertLabor,
   visitsByIds,
@@ -46,6 +50,7 @@ export type VisitErrorCode =
   | 'equipment_not_found'
   | 'equipment_not_at_site'
   | 'photo_not_found'
+  | 'part_not_found'
   | 'invalid_period'
   | 'invalid_crew'
   | 'labor_not_in_crew'
@@ -230,6 +235,33 @@ export function addPart(deps: Deps, actor: Actor, visitId: string, input: PartIn
     if (!part) return (await earlier())!;
     await refreshAfterEdit(tx, deps.clock, actor, workOrder);
     return { record: part, created: true };
+  });
+}
+
+/**
+ * 櫃檯（含負責人）更正用料數量，工單完工或取消後、月結單確認前也可以（規格權限表「簽收後修改」）：
+ * 更正後最新服務單版本跟著變（已簽收就開下一版未簽收的版本），重新簽收或記未簽收理由後計費明細以同一唯一鍵覆蓋。
+ * 月結單確認後（明細已列月結）回 billing_locked，只能改用調整明細。數量沒變就不寫入也不留紀錄。
+ */
+export function correctPartQuantity(deps: Deps, actor: Actor, visitId: string, partId: string, quantity: number): Promise<PartRow> {
+  return withProvider(deps.sql, actor.providerId, async (tx) => {
+    const visit = await loadVisit(tx, visitId);
+    const workOrder = await lockCorrectableWorkOrder(tx, visit.workOrderId);
+    const part = await findPart(tx, visitId, partId);
+    if (!part) throw new VisitError('part_not_found');
+    if (part.quantity === quantity) return part;
+    const updated = await updatePartQuantity(tx, partId, quantity);
+    await recordOperation(tx, deps.clock, {
+      providerId: actor.providerId,
+      actorAccountId: actor.accountId,
+      action: 'visit_part.corrected',
+      targetType: 'visit_part',
+      targetId: partId,
+      before: { workOrderId: workOrder.id, name: part.name, quantity: part.quantity },
+      after: { workOrderId: workOrder.id, name: part.name, quantity },
+    });
+    await refreshAfterEdit(tx, deps.clock, actor, workOrder);
+    return updated;
   });
 }
 

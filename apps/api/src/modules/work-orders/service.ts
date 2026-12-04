@@ -5,6 +5,7 @@ import { listProviderTechnicians } from '../accounts/service';
 import { recordOperation } from '../audit/service';
 import { hasAnyRole, type Role } from '../auth/roles';
 import type { AuthDeps } from '../auth/service';
+import { hasLockedDetails } from '../billing/repository';
 import { CustomerError, findCustomerIn, findSiteIn, getCustomer, getSite, type CustomerView, type SiteView } from '../customers/service';
 import { listProviderEquipment } from '../equipment/service';
 import { todayInTaipei } from '../maintenance/due-dates';
@@ -51,6 +52,7 @@ export type WorkOrderErrorCode =
   | 'invalid_technician'
   | 'lead_required'
   | 'work_order_closed'
+  | 'billing_locked'
   | 'not_assigned'
   | 'invalid_transition'
   | 'service_sheet_unsigned'
@@ -407,6 +409,19 @@ export async function lockOpenWorkOrder(tx: Tx, id: string, assignedTo?: string)
   if (!current) throw new WorkOrderError('work_order_not_found');
   if (assignedTo !== undefined && !(await isAssigned(tx, assignedTo, id))) throw new WorkOrderError('not_assigned');
   if (!isOpen(current.status)) throw new WorkOrderError('work_order_closed');
+  return current;
+}
+
+/**
+ * 完工後修正（用料數量、補記授權）前呼叫：鎖住工單，未結或已結束但計費明細還沒列月結的都可以；
+ * 已有列月結的明細（月結單已確認）回 billing_locked，只能改用調整明細。帶 assignedTo 時帳號須被指派（not_assigned）。
+ * 與完工、簽收、月結確認共用同一把工單列鎖，所以判斷與後續寫入之間不會有月結確認插進來。
+ */
+export async function lockCorrectableWorkOrder(tx: Tx, id: string, assignedTo?: string): Promise<WorkOrderRow> {
+  const current = await lockWorkOrder(tx, id);
+  if (!current) throw new WorkOrderError('work_order_not_found');
+  if (assignedTo !== undefined && !(await isAssigned(tx, assignedTo, id))) throw new WorkOrderError('not_assigned');
+  if (!isOpen(current.status) && (await hasLockedDetails(tx, id))) throw new WorkOrderError('billing_locked');
   return current;
 }
 

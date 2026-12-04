@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { extractText, getDocumentProxy } from 'unpdf';
 import { withProvider } from '../../db/tenant';
 import { createHarness, type Harness, type TestClient } from '../../../test/support/harness';
 import {
+  allLines,
   authorize,
   createContract,
+  detailsOf,
+  draft,
+  json,
   freezeAndSign,
   laborLine,
   moveClock,
   partLine,
+  pdfText,
   pendingCustomerPlace,
   runJob,
   seedBilling,
@@ -22,11 +26,6 @@ beforeEach(async () => {
   h = await createHarness();
 });
 
-const json = (res: Response): Promise<any> => res.json();
-
-const detailsOf = async (s: BillingWorld, workOrderId: string): Promise<any[]> =>
-  (await json(await s.reconciler.get(`/api/billing/work-orders/${workOrderId}/details`))).details;
-
 const brief = (d: any) => ({
   kind: d.sourceKind,
   description: d.description,
@@ -35,19 +34,6 @@ const brief = (d: any) => ({
   covered: d.covered,
   receivable: d.receivable,
 });
-
-async function draft(client: TestClient, customerId: string, month: string): Promise<any> {
-  const res = await client.post('/api/billing/statements/draft', { customerId, month });
-  if (res.status !== 200) throw new Error(`測試產生草稿失敗：${res.status} ${await res.text()}`);
-  return (await json(res)).statement;
-}
-
-const allLines = (statement: any): any[] => statement.sites.flatMap((site: any) => site.lines);
-
-async function pdfText(res: Response): Promise<string> {
-  const bytes = new Uint8Array(await res.arrayBuffer());
-  return (await extractText(await getDocumentProxy(bytes), { mergePages: true })).text;
-}
 
 // 規劃驗收例：合約涵蓋工資、不涵蓋料件；工資 2 小時 × 600 = 1,200、料件 1,800。
 async function plannedExample(s: BillingWorld, extra: { completeAt?: string } = {}) {

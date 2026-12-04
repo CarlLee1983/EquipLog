@@ -3,7 +3,7 @@ import { createHarness, type Harness, type TestClient } from '../../../test/supp
 import { freezeAndSign, laborLine, partLine, runJob, seedBilling, visitFeeLine, type BillingWorld } from '../../../test/support/billing-fixtures';
 import { createWorkOrder } from '../../../test/support/intake-fixtures';
 import { withProvider } from '../../db/tenant';
-import { lastSignedSheet } from '../service-sheets/service';
+import { lastBillableSheet } from '../service-sheets/service';
 import { findWorkOrder } from '../work-orders/service';
 import { regenerateBillingDetails } from './details';
 
@@ -346,7 +346,7 @@ describe('回修判定', () => {
     await judge(s.ownerClient, order.workOrder.id, { verdict: 'partial', reason: '工資保固內', waivedDetailIds: [labor.id] });
 
     await withProvider(h.sql, s.provider.id, async (tx) =>
-      regenerateBillingDetails(tx, h.clock, s.provider.id, (await findWorkOrder(tx, order.workOrder.id))!, await lastSignedSheet(tx, order.workOrder.id)),
+      regenerateBillingDetails(tx, h.clock, s.provider.id, (await findWorkOrder(tx, order.workOrder.id))!, await lastBillableSheet(tx, order.workOrder.id)),
     );
 
     const after = await detailsOf(s, order.workOrder.id);

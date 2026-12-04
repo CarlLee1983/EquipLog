@@ -8,15 +8,19 @@ import {
   METHOD_LABEL,
   STATUS_LABEL,
   VersionConflictError,
+  correctPart,
   fetchAuthorizers,
   fetchQuote,
+  fetchVisitParts,
   printUrl,
   recordAuthorization,
   saveQuote,
+  waiveSignature,
   type AuthorizationMethod,
   type Authorizer,
   type LineDraft,
   type Quote,
+  type VisitPart,
 } from '../quote-api';
 import { identity } from '../session';
 
@@ -50,6 +54,20 @@ const form = reactive({
   role: '',
 });
 const evidence = ref<File | null>(null);
+
+// 完工後（月結確認前）的修正：櫃檯更正用料數量，客戶沒簽收就記未簽收理由。
+const parts = ref<VisitPart[]>([]);
+const unsignedReason = ref('');
+const correctQuantity = (part: VisitPart) =>
+  run(async () => {
+    await correctPart(part, part.quantity);
+    parts.value = await fetchVisitParts(workOrderId);
+  });
+const waive = () =>
+  run(async () => {
+    await waiveSignature(workOrderId, unsignedReason.value);
+    unsignedReason.value = '';
+  });
 
 const draftsOf = (q: Quote | null): LineDraft[] =>
   (q?.lines ?? []).map((l) => ({
@@ -119,6 +137,7 @@ onMounted(() =>
     ]);
     priceList.value = list;
     authorizers.value = people;
+    if (canEdit.value) parts.value = await fetchVisitParts(workOrderId);
     form.method = methods.value[0]!;
   }),
 );
@@ -186,6 +205,21 @@ onMounted(() =>
       <button type="submit">送出</button>
       <button type="button" @click="form.lineId = ''">取消</button>
     </form>
+
+    <section v-if="canEdit && parts.length">
+      <h3>完工後修正（月結確認前）</h3>
+      <p>更正用料數量會產生新的服務單版本；重新簽收，或客戶沒簽收就記下理由，計費明細才會更新。已列入確認後的月結單改用調整明細。</p>
+      <div v-for="part in parts" :key="part.id">
+        {{ part.name }}
+        <input v-model.number="part.quantity" type="number" min="0.01" step="0.01" required />
+        {{ part.unit }}
+        <button type="button" @click="correctQuantity(part)">更正數量</button>
+      </div>
+      <form @submit.prevent="waive">
+        <input v-model="unsignedReason" placeholder="客戶沒簽收的理由" required />
+        <button type="submit">記未簽收理由</button>
+      </form>
+    </section>
 
     <section v-if="canEdit">
       <h3>{{ quote ? '改價或追加（存檔產生新版本）' : '建立報價' }}</h3>

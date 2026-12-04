@@ -5,7 +5,7 @@ import { listAccountsIn } from '../accounts/service';
 import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
 import { regenerateBillingDetails } from '../billing/details';
-import { isLatestSheetSigned, lastSignedSheet } from '../service-sheets/service';
+import { isLatestSheetSigned, lastBillableSheet } from '../service-sheets/service';
 import {
   clearHold,
   isAssigned,
@@ -98,7 +98,7 @@ export async function resumeOnVisit(tx: Tx, clock: Clock, actor: Pick<LifecycleA
 /** 完工或取消後在同一個交易內從最後簽收的服務單版本產生計費明細（規格「計費規則」），回傳結束後的工單。 */
 async function closeWithBilling(tx: Tx, clock: Clock, providerId: string, id: string): Promise<WorkOrderView> {
   const closed = await viewOf(tx, id);
-  await regenerateBillingDetails(tx, clock, providerId, closed, await lastSignedSheet(tx, id));
+  await regenerateBillingDetails(tx, clock, providerId, closed, await lastBillableSheet(tx, id));
   return closed;
 }
 

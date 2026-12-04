@@ -21,6 +21,8 @@ export interface SheetRow {
   createdAt: Date;
   /** null 即未簽收。 */
   signed: SignedInfo | null;
+  /** 未簽收但已記理由（完工後的修正客戶沒簽）：計費明細改以這一版產生；簽收或內容變動即清掉。 */
+  unsignedReason: string | null;
 }
 
 const toSheet = (row: Record<string, any>): SheetRow => ({
@@ -31,6 +33,7 @@ const toSheet = (row: Record<string, any>): SheetRow => ({
   contentHash: row.content_hash,
   createdBy: row.created_by,
   createdAt: row.created_at,
+  unsignedReason: row.unsigned_reason,
   signed:
     row.signed_at === null
       ? null
@@ -54,9 +57,13 @@ export async function insertVersion(
   return toSheet(row);
 }
 
-/** 只有未簽收的版本改得動（已簽收的由資料庫 trigger 擋下）。 */
+/** 只有未簽收的版本改得動（已簽收的由資料庫 trigger 擋下）；內容變了，先前記的未簽收理由就不再成立。 */
 export async function updateDraft(tx: Tx, id: string, snapshot: SheetSnapshot, contentHash: string): Promise<void> {
-  await tx`UPDATE service_sheet_versions SET snapshot = ${snapshot}::jsonb, content_hash = ${contentHash} WHERE id = ${id}`;
+  await tx`UPDATE service_sheet_versions SET snapshot = ${snapshot}::jsonb, content_hash = ${contentHash}, unsigned_reason = NULL WHERE id = ${id}`;
+}
+
+export async function markUnsignedReason(tx: Tx, id: string, reason: string): Promise<void> {
+  await tx`UPDATE service_sheet_versions SET unsigned_reason = ${reason} WHERE id = ${id}`;
 }
 
 export async function markSigned(
@@ -66,7 +73,7 @@ export async function markSigned(
 ): Promise<void> {
   await tx`
     UPDATE service_sheet_versions SET signed_at = ${s.signedAt}, signer_name = ${s.signer.name}, signer_phone = ${s.signer.phone},
-      signer_role = ${s.signer.role}, signature_file_id = ${s.signatureFileId}, signed_by = ${s.signedBy}, pdf_file_id = ${s.pdfFileId}
+      signer_role = ${s.signer.role}, unsigned_reason = NULL, signature_file_id = ${s.signatureFileId}, signed_by = ${s.signedBy}, pdf_file_id = ${s.pdfFileId}
     WHERE id = ${id}`;
 }
 
@@ -80,10 +87,11 @@ export async function latestVersion(tx: Tx, workOrderId: string): Promise<SheetR
   return row ? toSheet(row) : null;
 }
 
-/** 工單最後簽收的版本（版次最大且已簽收）；計費明細從它產生。 */
-export async function latestSignedVersion(tx: Tx, workOrderId: string): Promise<SheetRow | null> {
+/** 工單最後可計費的版本（版次最大、且已簽收或已記未簽收理由）；計費明細從它產生。 */
+export async function latestBillableVersion(tx: Tx, workOrderId: string): Promise<SheetRow | null> {
   const [row] = await tx`
-    SELECT * FROM service_sheet_versions WHERE work_order_id = ${workOrderId} AND signed_at IS NOT NULL ORDER BY version_no DESC LIMIT 1`;
+    SELECT * FROM service_sheet_versions
+    WHERE work_order_id = ${workOrderId} AND (signed_at IS NOT NULL OR unsigned_reason IS NOT NULL) ORDER BY version_no DESC LIMIT 1`;
   return row ? toSheet(row) : null;
 }
 

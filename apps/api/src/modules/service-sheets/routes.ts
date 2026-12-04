@@ -13,6 +13,7 @@ import {
   listServiceSheets,
   readServiceSheetPdf,
   signServiceSheet,
+  waiveSignature,
   type ServiceSheetErrorCode,
 } from './service';
 
@@ -24,6 +25,7 @@ const SHEET_ERROR_STATUS: Record<ServiceSheetErrorCode, 404 | 409> = {
   no_changes: 409,
   sheet_outdated: 409,
   signature_not_found: 404,
+  work_order_not_closed: 409,
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
@@ -42,6 +44,8 @@ const idParam = (raw: string, error: ServiceSheetError | WorkOrderError) => {
 };
 
 const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ providerId: auth.providerId, accountId: auth.account.id });
+
+const waiveBody = z.object({ reason: required });
 
 const signBody = z.object({
   contentHash: z.string().regex(/^[0-9a-f]{64}$/),
@@ -64,6 +68,13 @@ export function workOrderSheetRoutes(deps: RouteDeps) {
   app.post('/:id/service-sheets', requireAuth(deps), requireRole('technician'), async (c) => {
     const { sheet, created } = await freezeServiceSheet(deps, actorOf(c.get('auth')), workOrderId(c.req.param('id')));
     return c.json({ serviceSheet: sheet }, created ? 201 : 200);
+  });
+
+  // 完工後的修正客戶沒簽收：櫃檯（含負責人）記理由，計費明細改以最新版產生。
+  app.post('/:id/service-sheets/waive-signature', requireAuth(deps), requireRole('counter'), async (c) => {
+    const body = waiveBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({ serviceSheet: await waiveSignature(deps, actorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data.reason) });
   });
 
   return app;
