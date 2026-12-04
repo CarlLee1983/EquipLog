@@ -1,0 +1,15 @@
+{
+  "name": "equiplog",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "bun run --cwd apps/api test",
+    "typecheck": "bun run --cwd apps/api typecheck && bun run --cwd apps/web typecheck",
+    "check": "bun run typecheck && bun run test",
+    "migrate": "bun run --cwd apps/api migrate",
+    "admin": "bun run --cwd apps/api admin"
+  }
+}

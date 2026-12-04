@@ -1,0 +1,24 @@
+import { Hono } from 'hono';
+import type { Clock } from './clock';
+import type { Sql } from './db/client';
+import { authRoutes } from './modules/auth/routes';
+import { providerRoutes } from './modules/providers/routes';
+
+export interface AppDeps {
+  sql: Sql;
+  clock: Clock;
+  config: { secureCookie: boolean; sessionTtlMs: number };
+}
+
+export function createApp({ sql, clock, config }: AppDeps) {
+  const authDeps = { sql, clock, sessionTtlMs: config.sessionTtlMs };
+  const app = new Hono();
+
+  app.get('/api/health', (c) => c.json({ ok: true }));
+
+  // 新模組在這裡加一行 app.route，不要重排既有行。
+  app.route('/api/auth', authRoutes({ ...authDeps, secureCookie: config.secureCookie }));
+  app.route('/api/providers', providerRoutes(authDeps));
+
+  return app;
+}
