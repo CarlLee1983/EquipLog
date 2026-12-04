@@ -10,6 +10,7 @@ import { providerRoutes } from './modules/providers/routes';
 import { categoryRoutes, equipmentRoutes } from './modules/equipment/routes';
 import { fileRoutes } from './modules/files/routes';
 import { contractRoutes } from './modules/contracts/routes';
+import { maintenanceRoutes } from './modules/maintenance/routes';
 
 export interface AppDeps {
   sql: Sql;
@@ -36,6 +37,7 @@ export function createApp({ sql, clock, storage, config }: AppDeps) {
   app.route('/api/equipment-categories', categoryRoutes(authDeps));
   app.route('/api/equipment', equipmentRoutes(authDeps));
   app.route('/api/contracts', contractRoutes(authDeps));
+  app.route('/api/maintenance', maintenanceRoutes(authDeps));
 
   return app;
 }

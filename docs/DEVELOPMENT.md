@@ -121,6 +121,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/accounts`、`modules/audit` | `bun run test`（`accounts.test.ts`、`audit.test.ts`，另跑 `test/db/migrations.test.ts`） |
 | `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
 | `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
+| `modules/maintenance`、`migrations/t029_*` | `maintenance.test.ts`，再跑全部 |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -137,6 +138,12 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 設備清單內的設備必須目前在該客戶的據點；「某設備在某日適用哪份合約」在自己的交易內用 `contracts/service.ts` 的 `coverageOn(tx, equipmentId, 'YYYY-MM-DD')`（回合約與工資／料件／到場費涵蓋，沒有回 null）。
 - 同一台設備有效期間不重疊由 `contract_equipment` 的排除約束保證（`coverage` 是合約起訖日與換客戶日交集後的 daterange，由程式維護）；約束為 DEFERRABLE，交易內寫完先查重疊回報設備，並行衝突在 COMMIT 由資料庫擋下，兩者都回 409 `equipment_overlap`。
 - **設備換到其他客戶（搬店，#25）必須在同一個交易內呼叫 `endCoverageOnMove(tx, clock, actor, { equipmentId, newCustomerId, movedOn })`**：該日起（含）不再涵蓋、之前不變，並寫操作紀錄；新據點客戶待確認時 `newCustomerId` 為 null；搬到同一客戶的其他據點不受影響。
+
+## 保養範本與排程（#29）
+
+- 模組 `modules/maintenance`，路由 `/api/maintenance`（`/templates`、`/schedules`），讀寫都限負責人。範本修改（`PATCH /templates/:id`，name、items 可只帶一個）新增一個版本，版本表只增不刪；內容沒有實際變更不新增版本。項目類型 `check`／`number`（必有 `unit`、`min`、`max`）／`text`／`photo`，皆有 `required`。
+- 排程存 `template_id`（不綁版本，定保工單建立時才取當下的目前版本：`maintenance/repository.ts` 的 `findCurrentVersion`）。建立排程時鎖住合約列，檢查期間落在合約內（409 `period_outside_contract`）、設備都在該合約內且涵蓋整段排程期間（409 `equipment_not_in_contract`，body 帶 `equipmentIds`）。
+- 到期日是純函式 `maintenance/due-dates.ts` 的 `dueDates`：起始日 + k × 週期，每個都從起始日算，當月沒有該日取月底；`GET /schedules/:id/due-dates` 預設從台北時間的今天（含）列到排程結束日，可帶 `from`、`to`。
 
 ## 部署與環境備註
 

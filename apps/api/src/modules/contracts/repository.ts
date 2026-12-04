@@ -154,6 +154,22 @@ export async function findCoverageOn(tx: Tx, equipmentId: string, date: string):
   };
 }
 
+/** 這些設備裡，不在這份合約內、或有效涵蓋區間沒有完整包住 [startOn, endOn]（皆含）的設備 id。 */
+export async function findUncoveredEquipment(
+  tx: Tx,
+  contractId: string,
+  equipmentIds: string[],
+  startOn: string,
+  endOn: string,
+): Promise<string[]> {
+  const rows = await tx`
+    SELECT e.id FROM unnest(${tx.array(equipmentIds, 'TEXT')}::uuid[]) AS e(id)
+    LEFT JOIN contract_equipment ce ON ce.contract_id = ${contractId} AND ce.equipment_id = e.id
+    WHERE ce.coverage IS NULL OR NOT (ce.coverage @> daterange(${startOn}::date, ${endOn}::date + 1, '[)'))
+    ORDER BY e.id`;
+  return rows.map((row: { id: string }) => row.id);
+}
+
 export interface MoveTarget {
   contractId: string;
   /** 先前已記錄的換客戶日（若有）。 */

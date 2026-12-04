@@ -10,6 +10,7 @@ import {
   findContract,
   findCoverageOn,
   findOverlappingEquipment,
+  findUncoveredEquipment,
   insertContract,
   insertMembers,
   listContracts,
@@ -26,6 +27,15 @@ import {
 } from './repository';
 
 export type { ContractMember, ContractRow, ContractTerms } from './repository';
+
+/**
+ * 鎖住合約並回傳它（不存在回 null），供其他模組在自己的交易內「讀合約期間再寫入」：
+ * 合約的修改（changeContract）也鎖同一列，所以檢查與寫入之間合約不會被改。
+ */
+export const lockContractInTx = lockContract;
+
+/** 在自己的交易內查：這些設備哪些沒有在整段 [startOn, endOn]（皆含）內被這份合約涵蓋。 */
+export const uncoveredEquipmentInTx = findUncoveredEquipment;
 
 export type ContractErrorCode =
   | 'contract_not_found'
