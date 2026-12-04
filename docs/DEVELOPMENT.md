@@ -124,6 +124,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
 | `modules/work-orders`、`modules/search`、`apps/web/src/views/IntakeView.vue` 與接單相關的 views | `work-orders.test.ts`、`search.test.ts`，再跑全部；改接單畫面另跑 `bun run e2e`（`intake.spec.ts`） |
 | `apps/e2e` | `bun run e2e`、`bun run --cwd apps/e2e typecheck` |
+| `modules/visits`、`migrations/t020_*`、`apps/web/src/views/TechView.vue` | `visits.test.ts`（需要 MinIO），再跑全部；動到 `modules/work-orders` 的指派或設備 POST 權限也要跑 `work-orders.test.ts`、`equipment.test.ts` |
 | `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
 | `modules/maintenance`、`migrations/t029_*` | `maintenance.test.ts`，再跑全部 |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |

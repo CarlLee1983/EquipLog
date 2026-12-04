@@ -1,7 +1,9 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
+import { hasAnyRole } from '../auth/roles';
 import type { AuthDeps } from '../auth/service';
+import { isAssignedToSite } from '../work-orders/service';
 import { calendarDate } from '../../validation';
 import {
   EquipmentError,
@@ -113,7 +115,7 @@ export function equipmentRoutes(deps: AuthDeps) {
     return id.data;
   };
 
-  // 讀取不分角色（技師要讀履歷、對帳人員要看計費明細上的設備）；細分到被指派據點留給工單相關的票。
+  // 讀取不分角色（技師要讀履歷、對帳人員要看計費明細上的設備）；履歷與用料限技師被指派據點的規則在 visits 模組的 /:id/history、/:id/parts。
   app.get('/', requireAuth(deps), async (c) => {
     const siteId = c.req.query('siteId');
     if (siteId !== undefined && !uuid.safeParse(siteId).success) return c.json(invalidRequest, 400);
@@ -129,10 +131,15 @@ export function equipmentRoutes(deps: AuthDeps) {
     return c.html(await renderStickerSheet(equipment.id));
   });
 
-  app.post('/', ...counterOnly, async (c) => {
+  // 技師可在現場新增設備（只限指派過的據點）；編輯設備與據點、客戶仍是櫃檯的權限。
+  app.post('/', requireAuth(deps), requireRole('counter', 'technician'), async (c) => {
     const body = createBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
     const { siteId, ...fields } = body.data;
+    const { account, providerId } = c.get('auth');
+    if (!hasAnyRole(account.roles, ['counter']) && !(await isAssignedToSite(deps, providerId, account.id, siteId))) {
+      return c.json({ error: 'forbidden' }, 403);
+    }
     const result = await createEquipment(deps, actorOf(c.get('auth')), {
       siteId,
       categoryId: fields.categoryId,

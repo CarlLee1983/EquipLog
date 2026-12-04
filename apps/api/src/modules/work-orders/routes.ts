@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { listProviderTechnicians } from '../accounts/service';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
 import type { AuthDeps } from '../auth/service';
+import { instant, optionalText, required, uuid } from '../../validation';
 import {
   WorkOrderError,
   addCall,
@@ -15,7 +16,7 @@ import {
 } from './service';
 import { WORK_ORDER_KINDS } from './status';
 
-const STATUS: Record<WorkOrderErrorCode, 400 | 404 | 409> = {
+export const WORK_ORDER_ERROR_STATUS: Record<WorkOrderErrorCode, 400 | 403 | 404 | 409> = {
   site_not_found: 404,
   work_order_not_found: 404,
   contact_not_found: 404,
@@ -23,6 +24,7 @@ const STATUS: Record<WorkOrderErrorCode, 400 | 404 | 409> = {
   invalid_technician: 400,
   lead_required: 400,
   work_order_closed: 409,
+  not_assigned: 403,
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
@@ -31,19 +33,6 @@ const actorOf = (auth: { providerId: string; account: { id: string } }) => ({
   providerId: auth.providerId,
   accountId: auth.account.id,
 });
-
-const uuid = z.string().uuid();
-const required = z.string().trim().min(1);
-// 空字串視同沒填。
-const optionalText = z
-  .string()
-  .trim()
-  .nullish()
-  .transform((value) => (value ? value : null));
-const instant = z
-  .string()
-  .datetime({ offset: true })
-  .transform((value) => new Date(value));
 
 const person = z
   .union([
@@ -94,7 +83,7 @@ export function workOrderRoutes(deps: AuthDeps) {
   };
 
   app.onError((error, c) => {
-    if (error instanceof WorkOrderError) return c.json({ error: error.code }, STATUS[error.code]);
+    if (error instanceof WorkOrderError) return c.json({ error: error.code }, WORK_ORDER_ERROR_STATUS[error.code]);
     throw error;
   });
 

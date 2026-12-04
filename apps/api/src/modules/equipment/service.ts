@@ -24,7 +24,7 @@ import {
   type EquipmentRow,
 } from './repository';
 
-export { listEquipmentCustomerIds } from './repository';
+export { findEquipment, listEquipmentCustomerIds } from './repository';
 export type { CategoryRow, EquipmentFields, EquipmentRow } from './repository';
 export { renderStickerSheet } from './sticker';
 
