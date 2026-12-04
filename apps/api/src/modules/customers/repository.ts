@@ -68,7 +68,7 @@ export async function insertCustomer(
 }
 
 export async function listCustomers(tx: Tx): Promise<CustomerRow[]> {
-  const rows = await tx`SELECT id, brand_name, tax_id, invoice_title, billing_day, created_at FROM customers ORDER BY created_at, id`;
+  const rows = await tx`SELECT id, brand_name, tax_id, invoice_title, billing_day, created_at FROM customers ORDER BY seq`;
   return rows.map(toCustomer);
 }
 
@@ -112,10 +112,10 @@ export async function insertSite(
 export async function listSites(tx: Tx, customerId?: string | null): Promise<SiteRow[]> {
   const rows =
     customerId === undefined
-      ? await tx`SELECT id, customer_id, name, address, phone, created_at FROM sites ORDER BY created_at, id`
+      ? await tx`SELECT id, customer_id, name, address, phone, created_at FROM sites ORDER BY seq`
       : customerId === null
-        ? await tx`SELECT id, customer_id, name, address, phone, created_at FROM sites WHERE customer_id IS NULL ORDER BY created_at, id`
-        : await tx`SELECT id, customer_id, name, address, phone, created_at FROM sites WHERE customer_id = ${customerId} ORDER BY created_at, id`;
+        ? await tx`SELECT id, customer_id, name, address, phone, created_at FROM sites WHERE customer_id IS NULL ORDER BY seq`
+        : await tx`SELECT id, customer_id, name, address, phone, created_at FROM sites WHERE customer_id = ${customerId} ORDER BY seq`;
   return rows.map(toSite);
 }
 
@@ -162,8 +162,8 @@ export async function insertContact(
 export async function listContacts(tx: Tx, owner: ContactOwner): Promise<ContactRow[]> {
   const rows =
     owner.kind === 'customer'
-      ? await tx`SELECT id, name, phone, role, created_at FROM contacts WHERE customer_id = ${owner.id} ORDER BY created_at, id`
-      : await tx`SELECT id, name, phone, role, created_at FROM contacts WHERE site_id = ${owner.id} ORDER BY created_at, id`;
+      ? await tx`SELECT id, name, phone, role, created_at FROM contacts WHERE customer_id = ${owner.id} ORDER BY seq`
+      : await tx`SELECT id, name, phone, role, created_at FROM contacts WHERE site_id = ${owner.id} ORDER BY seq`;
   return rows.map(toContact);
 }
 
@@ -171,8 +171,8 @@ export async function listContacts(tx: Tx, owner: ContactOwner): Promise<Contact
 export async function listContactsByOwnerKind(tx: Tx, kind: ContactOwner['kind']): Promise<Map<string, ContactRow[]>> {
   const rows =
     kind === 'customer'
-      ? await tx`SELECT customer_id AS owner_id, id, name, phone, role, created_at FROM contacts WHERE customer_id IS NOT NULL ORDER BY created_at, id`
-      : await tx`SELECT site_id AS owner_id, id, name, phone, role, created_at FROM contacts WHERE site_id IS NOT NULL ORDER BY created_at, id`;
+      ? await tx`SELECT customer_id AS owner_id, id, name, phone, role, created_at FROM contacts WHERE customer_id IS NOT NULL ORDER BY seq`
+      : await tx`SELECT site_id AS owner_id, id, name, phone, role, created_at FROM contacts WHERE site_id IS NOT NULL ORDER BY seq`;
   const byOwner = new Map<string, ContactRow[]>();
   for (const row of rows) {
     const list = byOwner.get(row.owner_id) ?? [];
