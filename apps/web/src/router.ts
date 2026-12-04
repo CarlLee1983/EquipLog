@@ -1,6 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router';
 import { ensureSessionLoaded, identity } from './session';
 import HomeView from './views/HomeView.vue';
+import CustomersView from './views/CustomersView.vue';
 import LoginView from './views/LoginView.vue';
 
 export const router = createRouter({
@@ -8,6 +9,7 @@ export const router = createRouter({
   routes: [
     { path: '/', name: 'home', component: HomeView },
     { path: '/login', name: 'login', component: LoginView },
+    { path: '/customers', name: 'customers', component: CustomersView },
   ],
 });
 

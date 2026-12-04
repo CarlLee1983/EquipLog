@@ -16,5 +16,9 @@ async function leave() {
     <span>{{ identity.account.name }}</span>
     <button type="button" @click="leave">登出</button>
   </header>
-  <main></main>
+  <main>
+    <nav>
+      <RouterLink :to="{ name: 'customers' }">客戶與據點</RouterLink>
+    </nav>
+  </main>
 </template>

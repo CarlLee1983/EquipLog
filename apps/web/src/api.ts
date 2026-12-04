@@ -3,7 +3,7 @@ export interface Identity {
   provider: { id: string; name: string };
 }
 
-async function send(method: string, path: string, body?: unknown): Promise<Response> {
+export async function send(method: string, path: string, body?: unknown): Promise<Response> {
   return fetch(path, {
     method,
     credentials: 'same-origin',
