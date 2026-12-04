@@ -128,6 +128,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `apps/web/src/offline`、`apps/web/vite.config.ts`（PWA）、`TechView.vue`、`HomeView.vue` 的登出 | `bun run e2e`（`offline.spec.ts`），再依 `docs/manual-checks/offline-ios.md` 在 iOS 實機驗收 |
 | `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
 | `modules/maintenance`、`migrations/t029_*` | `maintenance.test.ts`，再跑全部 |
+| `modules/price-list`、`modules/quotes`、`migrations/t023_*`、`apps/web/src/views/QuoteView.vue` | `price-list.test.ts`、`quotes.test.ts`（授權憑證用到 MinIO），再跑全部；動到 `work-orders/service.ts` 的 `lockOpenWorkOrder` 或聯絡人解析也要跑 `work-orders.test.ts` |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -175,6 +176,14 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 模組 `modules/maintenance`，路由 `/api/maintenance`（`/templates`、`/schedules`），讀寫都限負責人。範本修改（`PATCH /templates/:id`，name、items 可只帶一個）新增一個版本，版本表只增不刪；內容沒有實際變更不新增版本。項目類型 `check`／`number`（必有 `unit`、`min`、`max`）／`text`／`photo`，皆有 `required`。
 - 排程存 `template_id`（不綁版本，定保工單建立時才取當下的目前版本：`maintenance/repository.ts` 的 `findCurrentVersion`）。建立排程時鎖住合約列，檢查期間落在合約內（409 `period_outside_contract`）、設備都在該合約內且涵蓋整段排程期間（409 `equipment_not_in_contract`，body 帶 `equipmentIds`）。
 - 到期日是純函式 `maintenance/due-dates.ts` 的 `dueDates`：起始日 + k × 週期，每個都從起始日算，當月沒有該日取月底；`GET /schedules/:id/due-dates` 預設從台北時間的今天（含）列到排程結束日，可帶 `from`、`to`。
+
+## 價目表、報價與授權（#23）
+
+- 模組 `modules/price-list`（`/api/price-list`：料件 part、工資 labor、到場費 visit_fee；讀取櫃檯／對帳人員／負責人，新增、修改、刪除只有負責人，到場費不能設保固天數）與 `modules/quotes`（掛在 `/api/work-orders/:id/…`）。價目表只是預設值：報價項目存名稱、數量、單價快照，價目表之後改價或刪除不影響既有報價（`quote_lines.price_list_item_id` 不設外鍵）。
+- 報價：`PUT /:id/quote` body `{ baseVersion, lines }`（櫃檯含負責人）；第一次建立 `baseVersion` 為 null，之後必須等於目前版本，否則 409 `version_conflict`（body 帶 `currentVersion`）。每次存檔新增一個版本，版本與項目只增不刪；內容與目前版本相同不新增版本。項目可帶 `priceListItemId`（類型、名稱、單位、單價以價目表為預設，可覆寫名稱、單位、單價）或手填 `kind`（含 `other`）、`name`、`unitPrice`。寫入時鎖住工單列（`work-orders/service.ts` 的 `lockOpenWorkOrder`），同一張工單的報價與授權寫入排隊；已完工或取消的工單回 409 `work_order_closed`。
+- 讀取：`GET /:id/quote[?version=n]`（櫃檯、對帳人員、負責人、被指派的技師）、`GET /:id/quote/print`（A4 HTML，櫃檯／對帳人員／負責人）、`GET /:id/authorizers`（據點與其客戶的聯絡人，授權人候選）。項目回 `authorization`：`approved`／`declined`／`unauthorized`（沒有任何授權記錄＝未授權）。
+- 授權：`POST /:id/quote/authorizations`，綁「報價版本 × 項目」（`lineId` 決定版本；新版本的項目不繼承舊版本的授權）。授權人 `{contactId}` 或手打 `{name, phone, role}`，存快照；`method` 為 phone／line／on_site_signature／written；`evidenceFileId` 為已上傳的檔案。同一項目可再記，以最後一筆為準。只有技師角色的帳號只能記 `on_site_signature`（403 `method_not_allowed`）且須被指派到該工單（403 `not_assigned`）。
+- 操作紀錄 action：`price_list_item.created／updated／deleted`、`quote.version_created`、`quote.authorization_recorded`。
 
 ## 部署與環境備註
 

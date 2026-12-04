@@ -165,6 +165,7 @@ onMounted(async () => {
       <p v-if="detail.workOrder.reporter">報修人：{{ detail.workOrder.reporter.name }} {{ detail.workOrder.reporter.phone }}</p>
       <p v-if="detail.workOrder.siteContact">現場聯絡人：{{ detail.workOrder.siteContact.name }} {{ detail.workOrder.siteContact.phone }}</p>
       <p>報修原話：{{ detail.workOrder.reportedText }}</p>
+      <p><RouterLink :to="{ name: 'quote', params: { id: detail.workOrder.id } }">報價與授權</RouterLink></p>
 
       <h3>據點設備</h3>
       <ul>
