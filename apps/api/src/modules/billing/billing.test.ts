@@ -109,7 +109,7 @@ describe('計費明細的產生', () => {
     ]);
   });
 
-  test('報價沒有對應項目的紀錄沒有價格、不產生明細；到場前取消的工單不產生明細（連「其他」項目也不收）', async () => {
+  test('報價與價目表都沒有對應項目的紀錄：單價 0、未授權的明細（整張工單進待處理清單）；到場前取消的工單不產生明細（連「其他」項目也不收）', async () => {
     const s = await seedBilling(h);
     const withUnpriced = await runJob(h, s, {
       quoteLines: [partLine('壓縮機', 1800, 1)],
@@ -117,7 +117,11 @@ describe('計費明細的產生', () => {
       visits: [{ day: '2026-01-05', parts: [['壓縮機', 1], ['螺絲', 4]] }],
       completeAt: '2026-01-20T10:00:00+08:00',
     });
-    expect((await detailsOf(s, withUnpriced.workOrder.id)).map((d) => d.description)).toEqual(['壓縮機']);
+    expect((await detailsOf(s, withUnpriced.workOrder.id)).map((d) => [d.description, d.unitPrice, d.standardAmount, d.quoteLineId === null, d.authorization])).toEqual([
+      ['壓縮機', 1800, 1800, false, 'approved'],
+      ['螺絲', 0, 0, true, 'unauthorized'],
+    ]);
+    expect((await json(await s.reconciler.get('/api/billing/pending'))).workOrders.map((p: any) => [p.workOrderNumber, p.reasons])).toEqual([[withUnpriced.workOrder.number, ['unauthorized']]]);
 
     const cancelled = await runJob(h, s, { quoteLines: [{ kind: 'other', name: '運費', quantity: 1, unitPrice: 200 }], authorize: [0], visits: [] });
     const res = await s.counter.post(`/api/work-orders/${cancelled.workOrder.id}/cancel`, { reason: '客戶取消' });

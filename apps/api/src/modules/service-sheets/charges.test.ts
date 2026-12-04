@@ -36,7 +36,7 @@ describe('由到場紀錄與報價推出收費項目', () => {
   const lines = [
     quoteLine({ id: 'q-part', kind: 'part', name: '壓縮機', unit: '個', unitPrice: 1800, warrantyDays: 90, authorization: 'unauthorized' }),
     quoteLine({ id: 'q-labor', kind: 'labor', name: '技師工資', unit: '小時', unitPrice: 333 }),
-    quoteLine({ id: 'q-fee', kind: 'visit_fee', name: '到場費', unitPrice: 500 }),
+    quoteLine({ id: 'q-fee', kind: 'visit_fee', name: '到場費', quantity: 2, unitPrice: 500 }),
     quoteLine({ id: 'q-other', kind: 'other', name: '運費', quantity: 2, unitPrice: 100 }),
   ];
 
