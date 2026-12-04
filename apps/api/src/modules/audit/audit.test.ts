@@ -77,11 +77,12 @@ describe('只增不刪', () => {
   test('app 連線角色對 operation_log 沒有 UPDATE、DELETE 權限', async () => {
     const { a } = await seedChanges();
 
-    const del = withProvider(h.sql, a.provider.id, (tx) => tx`DELETE FROM operation_log`);
-    const update = withProvider(h.sql, a.provider.id, (tx) => tx`UPDATE operation_log SET action = 'x'`);
-
-    await expect(del).rejects.toThrow('permission denied');
-    await expect(update).rejects.toThrow('permission denied');
+    await expect(
+      withProvider(h.sql, a.provider.id, (tx) => tx`DELETE FROM operation_log`),
+    ).rejects.toThrow('permission denied');
+    await expect(
+      withProvider(h.sql, a.provider.id, (tx) => tx`UPDATE operation_log SET action = 'x'`),
+    ).rejects.toThrow('permission denied');
     expect(await h.admin`SELECT id FROM operation_log`).toHaveLength(2);
   });
 
