@@ -3,8 +3,9 @@ import { createApp } from '../../src/app';
 import { createSql, type Sql } from '../../src/db/client';
 import { hashPassword } from '../../src/modules/auth/password';
 import { createProviderWithOwner } from '../../src/modules/providers/service';
+import { createS3Storage } from '../../src/storage/object-storage';
 import { createTestClock, type TestClock } from './clock';
-import { testAdminUrl, testAppUrl } from './env';
+import { testAdminUrl, testAppUrl, testS3 } from './env';
 
 // 全程序共用兩個連線池：admin（擁有者，建資料與清庫）與 app（非擁有者、受 RLS 約束，API 用的那個）。
 let adminSql: Sql | undefined;
@@ -37,6 +38,8 @@ export interface TestClient {
   request(method: string, path: string, body?: unknown): Promise<Response>;
   get(path: string): Promise<Response>;
   post(path: string, body?: unknown): Promise<Response>;
+  /** 以原始位元組送出（檔案上傳）。 */
+  upload(method: string, path: string, bytes: Uint8Array, contentType: string): Promise<Response>;
 }
 
 export interface Harness {
@@ -64,25 +67,27 @@ const COOKIE_NAME = 'equiplog_session';
 function createClient(app: Hono): TestClient {
   const client: TestClient = {
     cookie: null,
+    async upload(method, path, bytes, contentType) {
+      return send(method, path, bytes, contentType);
+    },
     async request(method, path, body) {
-      const headers = new Headers();
-      if (client.cookie) headers.set('cookie', client.cookie);
-      if (body !== undefined) headers.set('content-type', 'application/json');
-      const res = await app.request(path, {
-        method,
-        headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
-      });
-      const setCookie = res.headers.getSetCookie().find((c) => c.startsWith(`${COOKIE_NAME}=`));
-      if (setCookie) {
-        const pair = setCookie.split(';')[0]!;
-        client.cookie = pair === `${COOKIE_NAME}=` ? null : pair;
-      }
-      return res;
+      return send(method, path, body === undefined ? undefined : JSON.stringify(body), body === undefined ? undefined : 'application/json');
     },
     get: (path) => client.request('GET', path),
     post: (path, body) => client.request('POST', path, body),
   };
+  async function send(method: string, path: string, body: string | Uint8Array | undefined, contentType: string | undefined) {
+    const headers = new Headers();
+    if (client.cookie) headers.set('cookie', client.cookie);
+    if (contentType) headers.set('content-type', contentType);
+    const res = await app.request(path, { method, headers, body });
+    const setCookie = res.headers.getSetCookie().find((c) => c.startsWith(`${COOKIE_NAME}=`));
+    if (setCookie) {
+      const pair = setCookie.split(';')[0]!;
+      client.cookie = pair === `${COOKIE_NAME}=` ? null : pair;
+    }
+    return res;
+  }
   return client;
 }
 
@@ -102,6 +107,7 @@ export async function createHarness(): Promise<Harness> {
   const app = createApp({
     sql,
     clock,
+    storage: createS3Storage(testS3),
     config: { secureCookie: false, sessionTtlMs: 14 * 24 * 60 * 60 * 1000 },
   });
 

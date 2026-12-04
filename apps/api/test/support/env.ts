@@ -17,3 +17,13 @@ export const maintenanceUrl = `postgres://equiplog:${adminPassword}@${host}:${po
 export const testAdminUrl = `postgres://equiplog:${adminPassword}@${host}:${port}/${testDbName}`;
 export const testAppUrl = `postgres://equiplog_app:${appPassword}@${host}:${port}/${testDbName}`;
 export const testAppPassword = appPassword;
+
+// MinIO：所有 worktree 共用同一個桶；物件路徑以維保商 ID 開頭，測試的維保商 ID 每次都是新的，不會互撞。
+const s3Endpoint = `http://127.0.0.1:${process.env.MINIO_PORT ?? '59000'}`;
+export const testS3 = {
+  endpoint: s3Endpoint,
+  publicEndpoint: s3Endpoint,
+  bucket: process.env.S3_BUCKET ?? 'equiplog',
+  accessKey: process.env.MINIO_ROOT_USER ?? 'equiplog',
+  secretKey: process.env.MINIO_ROOT_PASSWORD ?? 'equiplog_dev_secret',
+};

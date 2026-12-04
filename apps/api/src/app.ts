@@ -1,20 +1,25 @@
 import { Hono } from 'hono';
 import type { Clock } from './clock';
 import type { Sql } from './db/client';
+import type { ObjectStorage } from './storage/object-storage';
 import { accountRoutes } from './modules/accounts/routes';
 import { authRoutes } from './modules/auth/routes';
 import { customerRoutes, siteRoutes } from './modules/customers/routes';
 import { auditRoutes } from './modules/audit/routes';
 import { providerRoutes } from './modules/providers/routes';
+import { categoryRoutes, equipmentRoutes } from './modules/equipment/routes';
+import { fileRoutes } from './modules/files/routes';
 
 export interface AppDeps {
   sql: Sql;
   clock: Clock;
+  storage: ObjectStorage;
   config: { secureCookie: boolean; sessionTtlMs: number };
 }
 
-export function createApp({ sql, clock, config }: AppDeps) {
+export function createApp({ sql, clock, storage, config }: AppDeps) {
   const authDeps = { sql, clock, sessionTtlMs: config.sessionTtlMs };
+  const fileDeps = { sql, clock, storage, sessionTtlMs: config.sessionTtlMs };
   const app = new Hono();
 
   app.get('/api/health', (c) => c.json({ ok: true }));
@@ -26,6 +31,9 @@ export function createApp({ sql, clock, config }: AppDeps) {
   app.route('/api/operation-log', auditRoutes(authDeps));
   app.route('/api/customers', customerRoutes(authDeps));
   app.route('/api/sites', siteRoutes(authDeps));
+  app.route('/api/files', fileRoutes(fileDeps));
+  app.route('/api/equipment-categories', categoryRoutes(authDeps));
+  app.route('/api/equipment', equipmentRoutes(authDeps));
 
   return app;
 }
