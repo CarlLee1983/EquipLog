@@ -1,0 +1,13 @@
+{
+  "name": "@equiplog/e2e",
+  "private": true,
+  "scripts": {
+    "test": "playwright test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/bun": "latest",
+    "typescript": "^5"
+  }
+}
