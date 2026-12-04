@@ -458,6 +458,35 @@ describe('設備換到其他客戶', () => {
   });
 });
 
+describe('據點改掛到另一個客戶', () => {
+  test('據點上設備的涵蓋當天結束（前一天仍涵蓋）；改掛到客戶待確認同樣結束；只改名稱或改掛同一客戶不影響', async () => {
+    const w = await setup();
+    const [e1, e2, e3] = w.equipment as [any, any, any];
+    const contract = await createContract(w.owner, w, { equipmentIds: [e1.id, e2.id] });
+    const other = await createCustomer(w.counter, '另一家', '87654321');
+    const second = await createSite(w.counter, w.customer.id, '分店');
+    const movedSecond = await createEquipment(w.counter, second.id, w.category.id, 'Y-1');
+    const secondContract = await createContract(w.owner, w, { equipmentIds: [movedSecond.id] });
+
+    expect((await w.counter.request('PATCH', `/api/sites/${w.site.id}`, { name: '清水總店' })).status).toBe(200);
+    expect((await w.counter.request('PATCH', `/api/sites/${w.site.id}`, { customerId: w.customer.id })).status).toBe(200);
+    expect((await coverageOf(w.owner, e1.id, '2026-01-05')).contractId).toBe(contract.id);
+
+    const res = await w.counter.request('PATCH', `/api/sites/${w.site.id}`, { customerId: other.id });
+
+    expect(res.status).toBe(200);
+    expect((await coverageOf(w.owner, e1.id, '2026-01-04')).contractId).toBe(contract.id);
+    for (const id of [e1.id, e2.id, e3.id]) expect(await coverageOf(w.owner, id, '2026-01-05')).toBeNull();
+    expect((await json(await w.owner.get(`/api/contracts/${contract.id}`))).contract.equipment.map((m: any) => m.movedOn)).toEqual(['2026-01-05', '2026-01-05']);
+    const log = await h.admin`SELECT target_id FROM operation_log WHERE action = 'contract.coverage_ended' ORDER BY seq`;
+    expect(log.map((row: any) => row.target_id)).toEqual([contract.id, contract.id]);
+
+    expect((await w.counter.request('PATCH', `/api/sites/${second.id}`, { customerId: null })).status).toBe(200);
+    expect(await coverageOf(w.owner, movedSecond.id, '2026-01-05')).toBeNull();
+    expect((await coverageOf(w.owner, movedSecond.id, '2026-01-04')).contractId).toBe(secondContract.id);
+  });
+});
+
 describe('權限與隔離', () => {
   test.each([
     ['櫃檯', ['counter']],

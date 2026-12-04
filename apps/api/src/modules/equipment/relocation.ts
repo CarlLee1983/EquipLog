@@ -3,13 +3,14 @@ import { withProvider } from '../../db/tenant';
 import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
 import { endCoverageOnMove, reassignContractEquipment } from '../contracts/service';
-import { lockSite } from '../customers/service';
+import { changeSiteIn, lockSite, type SiteInput, type SiteView } from '../customers/service';
 import { todayInTaipei } from '../maintenance/due-dates';
 import { reassignScheduleEquipment, reassignTaskEquipment } from '../maintenance/service';
 import { reassignVisitEquipment } from '../visits/service';
 import { reassignWorkOrderEquipment } from '../work-orders/service';
 import {
   closeOpenLocation,
+  listEquipment,
   deleteEquipment,
   insertLocation,
   lockEquipmentAll,
@@ -53,6 +54,23 @@ export function moveEquipment(deps: Deps, actor: Actor, id: string, siteId: stri
       after: { siteId: equipment.siteId, location: equipment.location },
     });
     return equipment;
+  });
+}
+
+/**
+ * 修改據點。改掛到另一個客戶（含退回客戶待確認）時，據點上每台設備舊客戶合約的涵蓋在同一交易內於今天（台北時間）結束，
+ * 與設備搬店同一條規則；沒換客戶（只改名稱、地址或改掛同一客戶）不影響涵蓋。
+ */
+export function changeSite(deps: Deps, actor: Actor, id: string, patch: Partial<SiteInput>): Promise<SiteView> {
+  return withProvider(deps.sql, actor.providerId, async (tx) => {
+    const { site, previousCustomerId } = await changeSiteIn(tx, deps.clock, actor, id, patch);
+    if (site.customerId !== previousCustomerId) {
+      const movedOn = todayInTaipei(deps.clock.now());
+      for (const equipment of await listEquipment(tx, id)) {
+        await endCoverageOnMove(tx, deps.clock, actor, { equipmentId: equipment.id, newCustomerId: site.customerId, movedOn });
+      }
+    }
+    return site;
   });
 }
 

@@ -218,27 +218,34 @@ export function getSite(deps: Deps, providerId: string, id: string): Promise<Sit
   });
 }
 
-/** 改掛客戶（含退回 null「客戶待確認」）也走這裡；舊紀錄的客戶由各工單自己的快照保存，不受影響。 */
-export function changeSite(deps: Deps, actor: Actor, id: string, patch: Partial<SiteInput>): Promise<SiteView> {
-  return withProvider(deps.sql, actor.providerId, async (tx) => {
-    const current = await lockSite(tx, id);
-    if (!current) throw new CustomerError('site_not_found');
-    const next: SiteInput = { ...siteSnapshot(current), ...patch };
-    if (next.customerId !== null && next.customerId !== current.customerId) await requireCustomer(tx, next.customerId);
-    const contacts = await listContacts(tx, { kind: 'site', id });
-    if (sameFields(siteSnapshot(current), next)) return { ...current, contacts };
-    const updated = await updateSite(tx, id, next);
-    await recordOperation(tx, deps.clock, {
-      providerId: actor.providerId,
-      actorAccountId: actor.accountId,
-      action: 'site.updated',
-      targetType: 'site',
-      targetId: id,
-      before: siteSnapshot(current),
-      after: siteSnapshot(updated),
-    });
-    return { ...updated, contacts };
+/**
+ * 在呼叫端的交易內修改據點，回修改後的據點與修改前的客戶。改掛客戶（含退回 null「客戶待確認」）時，
+ * 據點上設備的合約涵蓋要在同一交易結束，由 equipment/relocation.ts 的 changeSite 接上；舊紀錄的客戶由各工單自己的快照保存，不受影響。
+ */
+export async function changeSiteIn(
+  tx: Tx,
+  clock: Clock,
+  actor: Actor,
+  id: string,
+  patch: Partial<SiteInput>,
+): Promise<{ site: SiteView; previousCustomerId: string | null }> {
+  const current = await lockSite(tx, id);
+  if (!current) throw new CustomerError('site_not_found');
+  const next: SiteInput = { ...siteSnapshot(current), ...patch };
+  if (next.customerId !== null && next.customerId !== current.customerId) await requireCustomer(tx, next.customerId);
+  const contacts = await listContacts(tx, { kind: 'site', id });
+  if (sameFields(siteSnapshot(current), next)) return { site: { ...current, contacts }, previousCustomerId: current.customerId };
+  const updated = await updateSite(tx, id, next);
+  await recordOperation(tx, clock, {
+    providerId: actor.providerId,
+    actorAccountId: actor.accountId,
+    action: 'site.updated',
+    targetType: 'site',
+    targetId: id,
+    before: siteSnapshot(current),
+    after: siteSnapshot(updated),
   });
+  return { site: { ...updated, contacts }, previousCustomerId: current.customerId };
 }
 
 // ---- 聯絡人（客戶與據點共用） ----

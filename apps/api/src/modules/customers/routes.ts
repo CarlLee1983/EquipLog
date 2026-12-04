@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
 import { hasAnyRole } from '../auth/roles';
+import { changeSite } from '../equipment/relocation';
 import type { AuthDeps } from '../auth/service';
 import {
   CustomerError,
@@ -9,7 +10,6 @@ import {
   addContact,
   changeContact,
   changeCustomer,
-  changeSite,
   createCustomer,
   createSite,
   getCustomer,
