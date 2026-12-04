@@ -1,0 +1,121 @@
+# 開發約定（骨架 #15 建立）
+
+## 目錄結構
+
+```
+compose.yaml                 postgres、minio、api、web（埠只綁 127.0.0.1）
+package.json                 bun workspaces：apps/*；根目錄指令見下方
+apps/api/                    Bun + Hono
+  migrations/                SQL migration（命名規則見下）
+  src/app.ts                 createApp(deps)：掛載各模組路由（只加行、不重排）
+  src/server.ts              Bun.serve 進入點
+  src/config.ts              環境變數 → AppConfig（開發預設值對應 compose）
+  src/clock.ts               Clock 介面與 systemClock
+  src/db/client.ts           createSql、Tx、isUniqueViolation
+  src/db/tenant.ts           withProvider：交易內設定目前維保商（RLS）
+  src/db/migrate.ts          migration 執行器；migrate-cli.ts 是指令入口
+  src/cli/admin.ts           管理指令（create-provider）
+  src/modules/<模組>/        領域模組：routes.ts、service.ts、repository.ts、*.test.ts
+  test/setup.ts              bun test preload：建立本 worktree 的測試資料庫並套用 migration
+  test/support/              測試輔助（harness、clock、env）
+  test/db/                   跨模組的資料庫層測試（RLS、migration）
+apps/web/                    Vue 3 + Vite（src/views、src/router.ts、src/api.ts、src/session.ts）
+```
+
+## 新增一個領域模組
+
+1. 建 `apps/api/src/modules/<模組>/`，放 `repository.ts`（SQL）、`service.ts`（規則）、`routes.ts`（Hono）、`<模組>.test.ts`。模組之間只 import 對方的 service，不碰對方的 repository。
+2. repository 的函式接收 `tx: Tx`（由 `withProvider` 提供），不自己拿連線池；`routes.ts` 匯出 `xxxRoutes(deps)`，需要登入的路由用 `requireAuth(deps)`，之後 `c.get('auth')` 有 `providerId`、`account`（含 roles）、`provider`。
+3. 在 `src/app.ts` 加一行 `app.route('/api/<模組>', xxxRoutes(...))`（只加行，不重排既有行）。
+4. 需要資料表就加 migration（下一節）。時間一律從注入的 `Clock` 取，不用 `new Date()` 與 SQL 的 `now()`。
+5. 角色常數在 `modules/auth/roles.ts`（owner、counter、technician、reconciler）；accounts.roles 的 CHECK 與其一致，要新增角色時兩邊同改。
+
+## Migration 檔名規則
+
+`apps/api/migrations/t<票號3碼>_<序號2碼>_<描述>.sql`，例如 `t015_01_core.sql`、`t016_01_accounts_invite.sql`。
+
+- 票號就是你的 GitHub issue 編號，並行的票不會撞號；同一張票有多個檔案時序號從 01 遞增。
+- 描述只用小寫英數與底線。測試 `test/db/migrations.test.ts` 會檢查格式與「票號＋序號」不重複。
+- 執行器依檔名排序，套用所有「尚未記錄在 schema_migrations」的檔案，所以合併順序不同也不會漏跑。表之間的外鍵只指向「票號較小或同票」的表；若真的需要指向票號較大的票，先回報主代理。
+- 已套用的檔案不得修改；要改就加新檔。
+
+## 新增有 RLS 的表
+
+在 migration 內：
+
+```sql
+CREATE TABLE visits (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  provider_id uuid NOT NULL REFERENCES providers(id),
+  -- ...其他欄位；時間欄位 NOT NULL、由程式以 Clock 寫入
+  created_at timestamptz NOT NULL
+);
+SELECT app_enable_provider_rls('visits');   -- 啟用 RLS、建立隔離 policy、授權 app 角色 CRUD
+```
+
+- 每張屬於維保商的表都要有 `provider_id uuid NOT NULL REFERENCES providers(id)` 並呼叫 `app_enable_provider_rls`；`test/db/rls.test.ts` 的防呆測試會掃描所有有 provider_id 欄位的表，沒啟用 RLS 就失敗。
+- 程式端一律透過 `withProvider(sql, providerId, async (tx) => ...)` 讀寫，查詢**不要**加 `WHERE provider_id = ...` 當隔離手段（寫入時要填 provider_id，WITH CHECK 會擋填錯的）。
+- app 連線角色是 `equiplog_app`：非擁有者、非 BYPASSRLS、無 DDL 權限。登入前不知道維保商的查詢，只能走 `SECURITY DEFINER` 函式（目前只有 `app_find_login_account`、`app_resolve_session`），新增這類函式要有明確理由。
+- 外部身分（unique email 等）若需要全系統唯一，用表上的 UNIQUE 約束，不要靠跨維保商查詢。
+
+## 測試輔助
+
+```ts
+import { createHarness, type Harness } from '../../../test/support/harness';
+
+let h: Harness;
+beforeEach(async () => { h = await createHarness(); });   // 清空所有資料表、建立新 app 與新時鐘
+
+const a = await h.createProvider('A 冷凍');              // { provider, owner }（owner 已有密碼、角色 owner）
+const b = await h.createProvider('B 冷凍');
+const counter = await h.createAccount(a.provider, { roles: ['counter'] });
+const client = await h.signIn(counter);                  // 走真實登入，之後的請求自動帶 cookie
+const res = await client.get('/api/auth/me');            // client.post(path, body) / client.request(method, path, body)
+h.anonymous().get('/api/...');                           // 無身分請求
+h.clock.advance(60_000);                                 // 注入的時鐘：set(date) / advance(ms) / now()
+h.admin`SELECT ...`;                                     // 擁有者連線（繞過 RLS）：建資料、查驗
+h.sql;                                                   // app 角色連線（受 RLS），配 withProvider 測 RLS
+```
+
+- 測試在程式內呼叫 `app.request`，不開 port；接真 PostgreSQL（含 RLS）。MinIO 若測試需要，連 `127.0.0.1:59000`（帳密見 compose.yaml 預設）。
+- 驗證 RLS 時：用 `withProvider(h.sql, a.provider.id, (tx) => ...)`，在 callback 內對 tx 下不加篩選的 SELECT，斷言看不到 B 的列。
+- 同一個 worktree 不要同時跑兩個 `bun test`（共用同一個測試資料庫，會互相清資料）。
+
+## 測試用 Postgres / MinIO 與每個 worktree 的資料庫
+
+```sh
+docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用同一組容器（compose project 名稱固定為 equiplog）
+```
+
+- **只起 postgres 與 minio**。不要在 worktree 內跑 `docker compose up` 啟動 api/web（會佔用固定埠、互相覆蓋容器）；要驗證整套環境才用，驗完 `docker compose stop api web`。
+- 埠：postgres 55432、minio 59000/59001、api 58080、web 55173，皆只綁 127.0.0.1。撞埠時設環境變數 `PG_PORT` 等（測試端同樣讀 `PG_PORT`，或用 `TEST_PG_PORT`）。
+- 每個 worktree 的測試資料庫名稱由 worktree 目錄名與路徑雜湊決定（`equiplog_test_<目錄名>_<8碼雜湊>`，見 `test/support/env.ts`），`bun test` 啟動時由 `test/setup.ts` 自動建立並套用 migration，不需手動準備。可用 `TEST_DB_NAME` 覆寫。
+- 清理：`docker compose exec postgres psql -U equiplog -d postgres -c 'DROP DATABASE "<名稱>"'`。
+
+## 指令
+
+| 目的 | 指令（在 repo 根目錄） |
+| --- | --- |
+| 全部測試 | `bun run test` |
+| 單一檔案 | `cd apps/api && bun test src/modules/auth/auth.test.ts` |
+| 型別檢查（api + web） | `bun run typecheck` |
+| 測試＋型別檢查 | `bun run check` |
+| 套用 migration 到開發庫 | `bun run migrate` |
+| 管理指令 | `bun run admin create-provider --name ... --owner-email ... --owner-name ...`（密碼用 `OWNER_PASSWORD`） |
+| web 開發伺服器 | `bun run --cwd apps/web dev` |
+| web 建置 | `bun run --cwd apps/web build` |
+
+### 改哪裡跑什麼
+
+| 改動 | 跑 |
+| --- | --- |
+| `apps/api/migrations`、`src/db` | `bun run test`（尤其 `test/db/rls.test.ts`、`test/db/migrations.test.ts`） |
+| `modules/auth`、`modules/providers` | `bun run test`（`auth.test.ts`、`providers.test.ts`） |
+| 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
+| `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
+| `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
+
+## 部署與環境備註
+
+- MinIO 官方映像已不再發布到 Docker Hub / quay.io，compose 使用 `bitnamilegacy/minio:2025.5.24`（內建 mc，`MINIO_DEFAULT_BUCKETS` 啟動即建桶 `equiplog`）。換映像時只改 compose.yaml。
+- 開發用密碼只是 compose 與 `src/config.ts` 的本機預設；`NODE_ENV=production` 時缺少資料庫環境變數會直接啟動失敗。

@@ -1,0 +1,21 @@
+{
+  "name": "@equiplog/api",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --watch src/server.ts",
+    "start": "bun src/server.ts",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "migrate": "bun src/db/migrate-cli.ts",
+    "admin": "bun src/cli/admin.ts"
+  },
+  "dependencies": {
+    "hono": "^4",
+    "zod": "^3"
+  },
+  "devDependencies": {
+    "@types/bun": "latest",
+    "typescript": "^5"
+  }
+}
