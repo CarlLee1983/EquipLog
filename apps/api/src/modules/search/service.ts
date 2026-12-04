@@ -27,7 +27,7 @@ export interface EquipmentCard {
 }
 
 export interface SiteResult extends SiteHit {
-  /** 同據點的未結工單，置頂顯示、可掛單。 */
+  /** 同據點的未結工單，置頂顯示、可補來電到這張工單。 */
   openWorkOrders: WorkOrderSummary[];
   equipment: EquipmentCard[];
 }

@@ -214,7 +214,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 ## 計費明細與月結單（#26）
 
-- 模組 `modules/billing`（掛在 `/api/billing`，全部限對帳人員與負責人）；表 billing_details、statements（migration t026_01）。計費明細在**完工或取消的同一個交易**由 `work-orders/lifecycle.ts` 呼叫 `billing/details.ts` 的 `regenerateBillingDetails` 產生，來源是工單**最後簽收的服務單版本**的快照（`charges`）；工單結束後才簽收（完工時記了未簽收理由、或取消後補簽）時由 `service-sheets/service.ts` 的簽收再呼叫一次。唯一鍵是工單＋來源紀錄（`source_kind`＋`source_id`），重跑以此覆蓋（少的刪、多的補、相同的更新）；已有列月結的明細時整張工單不再改動。
+- 模組 `modules/billing`（掛在 `/api/billing`，全部限對帳人員與負責人）；表 billing_details、statements（migration t026_01）。計費明細在**完工或取消的同一個交易**由 `billing/details.ts` 的 `regenerateBillingDetails` 產生（work-orders 不認識 billing：`app.ts` 把它組成 `AfterClose` 傳給 `workOrderRoutes`，`lifecycle.ts` 結束工單時呼叫；月結單確認時 billing 把 `work_orders.billing_locked` 設為 true，work-orders 的完工後修正鎖只讀這個旗標），來源是工單**最後簽收的服務單版本**的快照（`charges`）；工單結束後才簽收（完工時記了未簽收理由、或取消後補簽）時由 `service-sheets/service.ts` 的簽收再呼叫一次。唯一鍵是工單＋來源紀錄（`source_kind`＋`source_id`），重跑以此覆蓋（少的刪、多的補、相同的更新）；已有列月結的明細時整張工單不再改動。
 - 收費項目（`service-sheets/charges.ts` 的 `deriveCharges`，純函式）：用料依名稱對報價的料件項目、工時取報價第一個工資項目（單價每小時、每列四捨五入）、到場費每次到場一筆取報價第一個到場費項目、報價的「其他」項目照收；報價裡沒有對應項目的紀錄沒有價格、不列為收費項目；沒有任何到場（到場前取消）一筆都不產生。
 - 涵蓋：依來源紀錄的到場日（台北日期）與設備查 `contracts/service.ts` 的 `coverageOn`，對應工資／料件／到場費三個開關；「其他」項目與沒有設備的到場費不涵蓋。涵蓋的列標準金額照列、應收 0。規格故事 48：涵蓋（應收 0）的項目不算未授權（`details.ts` 的 `isUnauthorized`）。
 - 歸戶與歸期：客戶取工單建立時的快照，客戶待確認的工單看據點目前的客戶（之後補上客戶就進得了月結）；期別由完工日（取消日）與客戶結帳日（`period.ts`，31 = 月底）決定。月結單草稿 `POST /api/billing/statements/draft {customerId, month}`（month 是結帳日落在的那個月，同客戶同期別只有一張、可重跑）；確認 `/confirm {contentHash}`（重算後內容須與看到的相同，否則 409 `statement_outdated`）凍結 PDF、各列變「已列月結」；`/post` 整張入帳。有未授權（含客戶不同意）收費項目、客戶待確認的工單整張排除，列在 `GET /api/billing/pending`。

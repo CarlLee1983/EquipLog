@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 櫃檯接單：單一搜尋框 → 結果按據點分組（同據點未結工單置頂）→ 選設備或掛單 → 報修與派工。
+// 櫃檯接單：單一搜尋框 → 結果按據點分組（同據點未結工單置頂）→ 選設備或補來電到既有工單 → 報修與派工。
 // 全程可只用鍵盤：搜尋框內 ↑↓ 移動、Enter 選取（設備可複選）、Tab 跳到報修原話、Enter／Ctrl+Enter 送出。
 import { computed, onMounted, ref, watch } from 'vue';
 import type { Contact } from '../customers-api';
@@ -42,7 +42,7 @@ const busy = ref(false);
 const technicians = ref<Technician[]>([]);
 const contacts = ref<Contact[]>([]);
 
-// 目前的選取：據點、複選的設備（可為零台）、或要掛單的既有工單。
+// 目前的選取：據點、複選的設備（可為零台）、或要補來電的既有工單。
 const picked = ref<{ site: SiteResult; equipmentIds: string[]; attachTo: WorkOrderSummary | null } | null>(null);
 const newSite = ref<{ name: string; address: string; phone: string } | null>(null);
 
@@ -237,7 +237,7 @@ onMounted(async () => {
               :class="{ active: activeKey === `wo-${w.id}`, picked: picked?.attachTo?.id === w.id }"
               @click="active = indexOfKey(`wo-${w.id}`); activate(items[active])"
             >
-              未結工單 #{{ w.number }}（{{ STATUS_LABEL[w.status] ?? w.status }}）：{{ w.reportedText }} ｜ 掛到這張工單
+              未結工單 #{{ w.number }}（{{ STATUS_LABEL[w.status] ?? w.status }}）：{{ w.reportedText }} ｜ 補來電到這張工單
               ｜ <RouterLink :to="{ name: 'quote', params: { id: w.id } }" @click.stop>報價</RouterLink>
             </li>
             <li
@@ -294,7 +294,7 @@ onMounted(async () => {
         </h2>
         <WorkOrderForm ref="form" :mode="picked.attachTo ? 'attach' : 'create'" :contacts="contacts" :technicians="technicians" :busy="busy" @create="create" @attach="attach" />
       </template>
-      <p v-else>在左側搜尋並選取設備（可複選）、掛到既有工單，或選「認不出設備，先接單」。</p>
+      <p v-else>在左側搜尋並選取設備（可複選）、補來電到既有工單，或選「認不出設備，先接單」。</p>
       <EquipmentHistory :equipment="focusedEquipment" />
     </section>
   </main>

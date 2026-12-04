@@ -124,7 +124,7 @@ function submit(event?: KeyboardEvent) {
     <datalist id="intake-contacts">
       <option v-for="c in contacts" :key="c.id" :value="c.name">{{ [c.role, c.phone].filter(Boolean).join(' ') }}</option>
     </datalist>
-    <button type="submit" :disabled="!canSubmit">{{ mode === 'attach' ? '掛到這張工單' : form.leadTechnicianId ? '派工' : '建立工單（待派工）' }}</button>
+    <button type="submit" :disabled="!canSubmit">{{ mode === 'attach' ? '補來電到這張工單' : form.leadTechnicianId ? '派工' : '建立工單（待派工）' }}</button>
     <small>Enter 或 Ctrl+Enter 送出</small>
   </form>
 </template>
