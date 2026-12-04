@@ -261,7 +261,7 @@ describe('快照帶著報價與收費項目', () => {
     await recordLabor(s.lead, visit.id, s.bigFridge.id, s.technicianAccount.id, 1.5);
 
     const frozen = await freeze(s.lead, wo.id);
-    expect(frozen.snapshot.schemaVersion).toBe(2);
+    expect(frozen.snapshot.schemaVersion).toBe(3);
     expect(frozen.snapshot.quote).toMatchObject({
       version: 1,
       lines: [
@@ -287,13 +287,14 @@ describe('快照帶著報價與收費項目', () => {
     expect(signed.snapshot.charges[0]).toMatchObject({ authorization: 'approved', quoteLineId: quote.lines[0].id });
   });
 
-  test('沒有報價：快照的 quote 是 null、沒有收費項目', async () => {
+  test('沒有報價：快照的 quote 是 null，先做先記的用料以單價 0 列為未授權收費項目', async () => {
     const s = await seedVisitScenario(h);
     const wo = await s.dispatched();
     const visit = await startVisit(s.lead, wo.id);
     await recordPart(s.lead, visit.id, s.bigFridge.id, '壓縮機', 1);
 
     const frozen = await freeze(s.lead, wo.id);
-    expect(frozen.snapshot).toMatchObject({ schemaVersion: 2, quote: null, charges: [] });
+    expect(frozen.snapshot).toMatchObject({ schemaVersion: 3, quote: null });
+    expect(frozen.snapshot.charges.map((c: any) => [c.kind, c.name, c.unitPrice, c.quoteLineId, c.authorization])).toEqual([['part', '壓縮機', 0, null, 'unauthorized']]);
   });
 });

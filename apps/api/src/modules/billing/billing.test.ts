@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { withProvider } from '../../db/tenant';
+import { created } from '../../../test/support/intake-fixtures';
 import { createHarness, type Harness, type TestClient } from '../../../test/support/harness';
 import {
   allLines,
@@ -292,6 +293,53 @@ describe('月結單草稿', () => {
     expect(after.totalReceivable).toBe(1150);
     const stillPending = (await json(await s.reconciler.get('/api/billing/pending'))).workOrders;
     expect(stillPending.map((p: any) => p.workOrderId)).toEqual([unauthorized.workOrder.id]);
+  });
+
+  test('先做先記、報價沒有對應項目的用料：以價目表標準價列為未授權，整張工單不進月結、出現在待處理清單', async () => {
+    const s = await seedBilling(h);
+    await created(await s.ownerClient.post('/api/price-list', { kind: 'part', name: '螺絲', unit: '包', unitPrice: 25, warrantyDays: 30 }));
+    const unquoted = await runJob(h, s, {
+      visits: [{ day: '2026-01-05', parts: [['螺絲', 4]] }],
+      completeAt: '2026-01-20T10:00:00+08:00',
+    });
+    const clean = await runJob(h, s, {
+      quoteLines: [partLine('電容', 450, 1)],
+      authorize: [0],
+      visits: [{ day: '2026-01-07', parts: [['電容', 1]] }],
+      completeAt: '2026-01-22T10:00:00+08:00',
+    });
+
+    expect((await detailsOf(s, unquoted.workOrder.id)).map((d) => [d.sourceKind, d.description, d.quantity, d.unitPrice, d.standardAmount, d.quoteLineId, d.authorization])).toEqual([
+      ['part', '螺絲', 4, 25, 100, null, 'unauthorized'],
+    ]);
+    expect(allLines(await draft(s.reconciler, s.customer.id, '2026-01')).map((l) => l.workOrderNumber)).toEqual([clean.workOrder.number]);
+    expect((await json(await s.reconciler.get('/api/billing/pending'))).workOrders).toEqual([
+      {
+        workOrderId: unquoted.workOrder.id,
+        workOrderNumber: unquoted.workOrder.number,
+        siteName: '好食堂 清水店',
+        customer: { id: s.customer.id, brandName: '好食堂' },
+        reasons: ['unauthorized'],
+        unauthorizedItems: [{ id: expect.any(String), description: '螺絲', authorization: 'unauthorized', standardAmount: 100 }],
+      },
+    ]);
+  });
+
+  test('實際用量超過報價授權的數量：整列視為未授權，整張工單不進月結', async () => {
+    const s = await seedBilling(h);
+    const over = await runJob(h, s, {
+      quoteLines: [partLine('壓縮機', 1800, 1)],
+      authorize: [0],
+      visits: [{ day: '2026-01-05', parts: [['壓縮機', 1], ['壓縮機', 1]] }],
+      completeAt: '2026-01-20T10:00:00+08:00',
+    });
+
+    expect((await detailsOf(s, over.workOrder.id)).map((d) => [d.description, d.quantity, d.authorization])).toEqual([
+      ['壓縮機', 1, 'unauthorized'],
+      ['壓縮機', 1, 'unauthorized'],
+    ]);
+    expect(allLines(await draft(s.reconciler, s.customer.id, '2026-01'))).toEqual([]);
+    expect((await json(await s.reconciler.get('/api/billing/pending'))).workOrders.map((p: any) => [p.workOrderNumber, p.reasons])).toEqual([[over.workOrder.number, ['unauthorized']]]);
   });
 
   test('客戶不同意的項目也不進月結（不是「同意」就不能收）', async () => {

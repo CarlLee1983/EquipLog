@@ -39,6 +39,9 @@ export function listPriceList(deps: Deps, providerId: string): Promise<PriceItem
 }
 
 /** 給報價帶入預設價格；需在 withProvider 交易內呼叫，別家維保商的項目回 null。 */
+/** 同上，列出全部項目（快照在報價沒有對應項目時以標準價計價）。 */
+export const listPriceItems = (tx: Tx): Promise<PriceItemRow[]> => listItems(tx);
+
 export const findPriceItem = (tx: Tx, id: string): Promise<PriceItemRow | null> => findItem(tx, id);
 
 export function createPriceItem(deps: Deps, actor: Actor, input: PriceItemInput): Promise<PriceItemRow> {

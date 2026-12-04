@@ -1,6 +1,6 @@
 import type { Tx } from '../../db/client';
 import { findEquipment } from '../equipment/service';
-import { findPriceItem } from '../price-list/service';
+import { findPriceItem, listPriceItems } from '../price-list/service';
 import { currentQuoteIn } from '../quotes/service';
 import { loadVisitViews } from '../visits/content';
 import type { PersonSnapshot, WorkOrderRow } from '../work-orders/repository';
@@ -35,7 +35,7 @@ export interface SnapshotVisit {
  * 再擴充內容時把 schemaVersion 加一。
  */
 export interface SheetSnapshot {
-  schemaVersion: 2;
+  schemaVersion: 3;
   workOrder: {
     number: number;
     kind: WorkOrderKind;
@@ -106,7 +106,7 @@ export async function buildSnapshot(tx: Tx, workOrder: WorkOrderRow): Promise<Sh
     }),
   );
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     workOrder: {
       number: workOrder.number,
       kind: workOrder.kind,
@@ -120,7 +120,7 @@ export async function buildSnapshot(tx: Tx, workOrder: WorkOrderRow): Promise<Sh
     equipment,
     visits: visitSnapshots,
     quote,
-    charges: deriveCharges(visitSnapshots, quote?.lines ?? [], (id) =>
+    charges: deriveCharges(visitSnapshots, quote?.lines ?? [], await listPriceItems(tx), (id) =>
       equipmentLabel(
         equipment.find((e) => e.id === id),
         id,

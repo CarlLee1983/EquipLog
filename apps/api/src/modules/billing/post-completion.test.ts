@@ -38,10 +38,10 @@ const correct = (s: BillingWorld, ids: { visitId: string; partId: string }, quan
 const operationLog = async (s: BillingWorld, prefix: string): Promise<any[]> =>
   (await json(await s.ownerClient.get('/api/operation-log'))).entries.filter((e: any) => e.action.startsWith(prefix));
 
-// 壓縮機 1 個 × 1,800，已授權，簽收後 1/20 完工。
+// 報價授權壓縮機 2 個 × 1,800（讓更正數量不超出授權）、實際用 1 個，已授權，簽收後 1/20 完工。
 const completedJob = (s: BillingWorld, extra: { authorize?: number[]; sign?: boolean } = {}) =>
   runJob(h, s, {
-    quoteLines: [partLine('壓縮機', 1800, 1)],
+    quoteLines: [partLine('壓縮機', 1800, 2)],
     authorize: extra.authorize ?? [0],
     visits: [{ day: '2026-01-05', parts: [['壓縮機', 1]] }],
     sign: extra.sign,

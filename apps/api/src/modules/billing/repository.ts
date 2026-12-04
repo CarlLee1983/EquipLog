@@ -37,7 +37,8 @@ export interface DetailRow {
   /** 回修判定把這一列標為「不收費（回修保固）」；與合約涵蓋各自獨立，任一為真應收就是 0。 */
   reworkWaived: boolean;
   warrantyExpiresOn: string | null;
-  quoteLineId: string;
+  /** 報價沒有對應項目、以價目表標準價計價的明細沒有報價項目。 */
+  quoteLineId: string | null;
   authorization: AuthorizationStatus;
   status: BillingStatus;
   statementId: string | null;
