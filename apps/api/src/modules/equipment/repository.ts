@@ -21,6 +21,15 @@ export interface EquipmentRow {
   createdAt: Date;
 }
 
+/** 設備在某個據點的一段期間；目前所在的那段 endedAt 為 null。 */
+export interface LocationRow {
+  siteId: string;
+  siteName: string;
+  siteAddress: string;
+  startedAt: Date;
+  endedAt: Date | null;
+}
+
 /** 可由使用者編輯的欄位（據點由搬移功能處理，不在此）。 */
 export type EquipmentFields = Omit<EquipmentRow, 'id' | 'siteId' | 'createdAt'>;
 
@@ -150,4 +159,52 @@ export async function findSameSerial(tx: Tx, equipment: EquipmentRow): Promise<s
     SELECT id FROM equipment WHERE lower(serial_number) = lower(${equipment.serialNumber}) AND id <> ${equipment.id}
     ORDER BY seq`;
   return rows.map((row: { id: string }) => row.id);
+}
+
+// ---- 位置歷程、搬店、合併 ----
+
+export async function insertLocation(
+  tx: Tx,
+  location: { providerId: string; equipmentId: string; siteId: string; startedAt: Date },
+): Promise<void> {
+  await tx`
+    INSERT INTO equipment_locations (provider_id, equipment_id, site_id, started_at)
+    VALUES (${location.providerId}, ${location.equipmentId}, ${location.siteId}, ${location.startedAt})`;
+}
+
+export async function closeOpenLocation(tx: Tx, equipmentId: string, endedAt: Date): Promise<void> {
+  await tx`UPDATE equipment_locations SET ended_at = ${endedAt} WHERE equipment_id = ${equipmentId} AND ended_at IS NULL`;
+}
+
+/** 依發生順序；據點名稱與地址是現在的內容（當時的快照在工單上）。 */
+export async function listLocations(tx: Tx, equipmentId: string): Promise<LocationRow[]> {
+  const rows = await tx`
+    SELECT l.site_id, s.name AS site_name, s.address AS site_address, l.started_at, l.ended_at
+    FROM equipment_locations l JOIN sites s ON s.id = l.site_id
+    WHERE l.equipment_id = ${equipmentId}
+    ORDER BY l.seq`;
+  return rows.map((row: Record<string, any>) => ({
+    siteId: row.site_id,
+    siteName: row.site_name,
+    siteAddress: row.site_address,
+    startedAt: row.started_at,
+    endedAt: row.ended_at,
+  }));
+}
+
+/** 換據點並清空店內位置（別名不動）。 */
+export async function relocateEquipment(tx: Tx, id: string, siteId: string): Promise<void> {
+  await tx`UPDATE equipment SET site_id = ${siteId}, location = NULL WHERE id = ${id}`;
+}
+
+/** 依 id 順序鎖住這些設備直到交易結束（兩筆合併互相對調時不會死結）；回傳鎖到的 id。 */
+export async function lockEquipmentAll(tx: Tx, ids: string[]): Promise<string[]> {
+  const rows = await tx`SELECT id FROM equipment WHERE id = ANY(${tx.array(ids, 'TEXT')}::uuid[]) ORDER BY id FOR UPDATE`;
+  return rows.map((row: { id: string }) => row.id);
+}
+
+/** 刪除設備與它的位置歷程；其他表對它的參照必須已經改指向保留的那台。 */
+export async function deleteEquipment(tx: Tx, id: string): Promise<void> {
+  await tx`DELETE FROM equipment_locations WHERE equipment_id = ${id}`;
+  await tx`DELETE FROM equipment WHERE id = ${id}`;
 }

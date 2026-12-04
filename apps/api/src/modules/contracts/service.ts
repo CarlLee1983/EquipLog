@@ -26,6 +26,7 @@ import {
   type ContractTerms,
 } from './repository';
 
+export { reassignMembers as reassignContractEquipment } from './repository';
 export type { ContractMember, ContractRow, ContractTerms } from './repository';
 
 /**

@@ -6,12 +6,16 @@ import {
   deleteCategory,
   fetchCategories,
   fetchEquipment,
+  fetchLocations,
+  mergeEquipment,
+  moveEquipment,
   renameCategory,
   stickerUrl,
   uploadPhoto,
   type DuplicateWarning,
   type Equipment,
   type EquipmentCategory,
+  type EquipmentLocation,
 } from '../equipment-api';
 import { fetchSites, type Site } from '../customers-api';
 import { identity } from '../session';
@@ -79,6 +83,29 @@ const addEquipment = () =>
     photo.value = null;
   });
 
+const moveTarget = reactive<Record<string, string>>({});
+const mergeTarget = reactive<Record<string, string>>({});
+const locations = ref<Record<string, EquipmentLocation[]>>({});
+
+const relocate = (e: Equipment) =>
+  run(async () => {
+    await moveEquipment(e.id, moveTarget[e.id]!);
+    delete moveTarget[e.id];
+  });
+
+const mergeInto = (e: Equipment) =>
+  run(async () => {
+    if (!window.confirm('合併後被合併的設備會消失，工單歷程併入這台。確定？')) return;
+    await mergeEquipment(e.id, mergeTarget[e.id]!);
+    delete mergeTarget[e.id];
+  });
+
+const showLocations = (e: Equipment) =>
+  run(async () => {
+    locations.value = { ...locations.value, [e.id]: await fetchLocations(e.id) };
+  });
+
+const allEquipment = computed(() => Object.values(equipmentBySite.value).flat());
 const categoryName = (id: string) => categories.value.find((c) => c.id === id)?.name ?? '';
 
 onMounted(() => run(async () => undefined));
@@ -137,6 +164,26 @@ onMounted(() => run(async () => undefined));
         <p>序號 {{ e.serialNumber ?? '—' }}　位置 {{ e.location ?? '—' }}　別名 {{ e.aliases.join('、') || '—' }}</p>
         <p>原廠保固到期 {{ e.warrantyExpiresOn ?? '—' }}　識別碼 {{ e.id }}</p>
         <a :href="stickerUrl(e.id)" target="_blank" rel="noopener">列印 QR 貼紙</a>
+        <button type="button" @click="showLocations(e)">位置歷程</button>
+        <ul v-if="locations[e.id]">
+          <li v-for="(l, i) in locations[e.id]" :key="i">{{ l.siteName }}（{{ l.siteAddress }}）　{{ l.startedAt }} ～ {{ l.endedAt ?? '現在' }}</li>
+        </ul>
+        <form v-if="canEditEquipment" @submit.prevent="relocate(e)">
+          <select v-model="moveTarget[e.id]" required>
+            <option value="" disabled>搬到據點</option>
+            <option v-for="target in sites.filter((x) => x.id !== e.siteId)" :key="target.id" :value="target.id">{{ target.name }}</option>
+          </select>
+          <button type="submit">搬店（清空店內位置）</button>
+        </form>
+        <form v-if="canEditEquipment" @submit.prevent="mergeInto(e)">
+          <select v-model="mergeTarget[e.id]" required>
+            <option value="" disabled>併入這台的重複設備</option>
+            <option v-for="other in allEquipment.filter((x) => x.id !== e.id)" :key="other.id" :value="other.id">
+              {{ categoryName(other.categoryId) }} {{ other.brand }} {{ other.model }}（{{ other.id.slice(0, 8) }}）
+            </option>
+          </select>
+          <button type="submit">合併進這台</button>
+        </form>
       </article>
     </section>
   </main>
