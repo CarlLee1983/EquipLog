@@ -124,7 +124,8 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
 | `modules/work-orders`、`modules/search`、`apps/web/src/views/IntakeView.vue` 與接單相關的 views | `work-orders.test.ts`、`search.test.ts`，再跑全部；改接單畫面另跑 `bun run e2e`（`intake.spec.ts`） |
 | `apps/e2e` | `bun run e2e`、`bun run --cwd apps/e2e typecheck` |
-| `modules/visits`、`migrations/t020_*`、`apps/web/src/views/TechView.vue` | `visits.test.ts`（需要 MinIO），再跑全部；動到 `modules/work-orders` 的指派或設備 POST 權限也要跑 `work-orders.test.ts`、`equipment.test.ts` |
+| `modules/visits`、`migrations/t020_*`、`apps/web/src/views/TechView.vue` | `visits.test.ts`、`resend.test.ts`（需要 MinIO），再跑全部；動到 `modules/work-orders` 的指派或設備 POST 權限也要跑 `work-orders.test.ts`、`equipment.test.ts` |
+| `apps/web/src/offline`、`apps/web/vite.config.ts`（PWA）、`TechView.vue`、`HomeView.vue` 的登出 | `bun run e2e`（`offline.spec.ts`），再依 `docs/manual-checks/offline-ios.md` 在 iOS 實機驗收 |
 | `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
 | `modules/maintenance`、`migrations/t029_*` | `maintenance.test.ts`，再跑全部 |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
@@ -146,8 +147,16 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 ## 端對端測試（Playwright，#19）
 
-- `bun run e2e`（在 repo 根目錄；等同 `cd apps/e2e && bun run test`）。`playwright.config.ts` 會先 `bun seed.ts` 重建本 worktree 專用的資料庫 `equiplog_e2e_<目錄名>_<雜湊>` 並灌入「好食堂清水店」情境，再啟動只聽 127.0.0.1 的 API（`api-server.ts`）與 vite 開發伺服器；埠由路徑雜湊決定（40000–49999），可用 `E2E_API_PORT`、`E2E_WEB_PORT` 覆寫。
+- `bun run e2e`（在 repo 根目錄；等同 `cd apps/e2e && bun run test`）。`playwright.config.ts` 會先 `bun seed.ts` 重建本 worktree 專用的資料庫 `equiplog_e2e_<目錄名>_<雜湊>` 並灌入「好食堂清水店」情境，再啟動只聽 127.0.0.1 的 API（`api-server.ts`）與 web（先 `vite build` 再 `vite preview`，Service Worker 只在建置版才會預先快取外殼）；埠由路徑雜湊決定（40000–49999），可用 `E2E_API_PORT`、`E2E_WEB_PORT` 覆寫。
 - 瀏覽器用 Playwright 內建的 chromium（`bunx playwright install chromium`）；`bun run test` 不會跑 e2e。
+- 離線測試用 `context.setOffline`，並以 `page.route` 讓伺服器處理完請求後丟掉回應，模擬重送；`offline.spec.ts` 每個案例自己用 API 開一張工單，不依賴編號。
+
+## 技師離線草稿與重送（#22）
+
+- 技師頁是 PWA（`vite-plugin-pwa`，prompt 模式：新版只提示，確認才重載）。`/api` 不進導覽回退（`navigateFallbackDenylist`）。
+- 草稿與待傳照片在 IndexedDB（`src/offline/store.ts`，用 `idb`）：一份草稿是依序送出的步驟，每個步驟有自己的請求識別碼。重送在 App 啟動、回到前景、`online` 事件與「立即重送」時進行（`offline/sync.ts`），以請求成敗判定連線，不看 `navigator.onLine`。
+- 伺服器端：到場、檢查、用料的 POST 可帶 `clientRequestId`（UUID）。同一記錄者同一識別碼只會有一筆，重送回 200 與原結果（第一次 201），即使工單之後已結案；識別碼拿去對別的工單／到場回 409 `request_reused`。工時（PUT 覆寫）與修改到場時段本來就冪等。照片先以檔案 ID 冪等上傳（`PUT /api/files/:id`），再建檢查紀錄引用它。
+- 登出（需要連線）會清 IndexedDB、Cache Storage、Service Worker 註冊與 Web Storage；有未送達草稿時先停下來確認。
 ## 合約與涵蓋（#24）
 
 - 模組 `modules/contracts`，路由 `/api/contracts`：建立、修改、續約（`POST /:id/renew`）限負責人；讀取與涵蓋查詢（`GET /coverage?equipmentId=&date=`）開放櫃檯、對帳人員（負責人通過所有 `requireRole`），技師 403。
