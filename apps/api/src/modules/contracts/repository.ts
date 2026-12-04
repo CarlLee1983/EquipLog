@@ -192,3 +192,19 @@ export async function markMoved(tx: Tx, contractId: string, equipmentId: string,
   await tx`UPDATE contract_equipment SET moved_on = ${movedOn}::date WHERE contract_id = ${contractId} AND equipment_id = ${equipmentId}`;
   await refreshCoverage(tx, contractId);
 }
+
+/**
+ * 設備合併：被合併設備的合約成員改指向保留的設備（同一份合約已有保留設備的，捨棄重複的那列）；先鎖住相關合約。
+ * 保留設備因此與別份合約的有效期間重疊時，排除約束在 COMMIT 擋下，由呼叫端轉成錯誤。回傳處理的列數。
+ */
+export async function reassignMembers(tx: Tx, fromId: string, toId: string): Promise<number> {
+  await tx`
+    SELECT id FROM contracts WHERE id IN (SELECT contract_id FROM contract_equipment WHERE equipment_id = ${fromId})
+    ORDER BY id FOR UPDATE`;
+  await tx`
+    DELETE FROM contract_equipment f
+    WHERE f.equipment_id = ${fromId}
+      AND EXISTS (SELECT 1 FROM contract_equipment t WHERE t.contract_id = f.contract_id AND t.equipment_id = ${toId})`;
+  const rows = await tx`UPDATE contract_equipment SET equipment_id = ${toId} WHERE equipment_id = ${fromId} RETURNING contract_id`;
+  return rows.length;
+}

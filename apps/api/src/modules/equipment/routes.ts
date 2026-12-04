@@ -11,6 +11,7 @@ import {
   createCategory,
   createEquipment,
   getEquipment,
+  listEquipmentLocations,
   listProviderCategories,
   listProviderEquipment,
   removeCategory,
@@ -18,6 +19,7 @@ import {
   renderStickerSheet,
   type EquipmentErrorCode,
 } from './service';
+import { mergeEquipment, moveEquipment } from './relocation';
 
 const STATUS: Record<EquipmentErrorCode, 404 | 409> = {
   equipment_not_found: 404,
@@ -26,6 +28,10 @@ const STATUS: Record<EquipmentErrorCode, 404 | 409> = {
   photo_not_found: 404,
   category_name_taken: 409,
   category_in_use: 409,
+  same_site: 409,
+  same_equipment: 409,
+  merge_coverage_conflict: 409,
+  merge_labor_overflow: 409,
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
@@ -63,6 +69,8 @@ const equipmentFields = z.object({
 });
 const createBody = equipmentFields.extend({ siteId: uuid });
 const patchBody = equipmentFields.partial();
+const moveBody = z.object({ siteId: uuid });
+const mergeBody = z.object({ duplicateId: uuid });
 const categoryBody = z.object({ name: required });
 
 const withoutUndefined = <T extends object>(value: T): Partial<T> =>
@@ -126,6 +134,11 @@ export function equipmentRoutes(deps: AuthDeps) {
     c.json({ equipment: await getEquipment(deps, c.get('auth').providerId, equipmentId(c.req.param('id'))) }),
   );
 
+  app.get('/:id/locations', requireAuth(deps), async (c) => {
+    const { providerId } = c.get('auth');
+    return c.json({ locations: await listEquipmentLocations(deps, providerId, equipmentId(c.req.param('id'))) });
+  });
+
   app.get('/:id/qr-sticker', requireAuth(deps), async (c) => {
     const equipment = await getEquipment(deps, c.get('auth').providerId, equipmentId(c.req.param('id')));
     return c.html(await renderStickerSheet(equipment.id));
@@ -158,6 +171,19 @@ export function equipmentRoutes(deps: AuthDeps) {
     const body = patchBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
     return c.json(await changeEquipment(deps, actorOf(c.get('auth')), equipmentId(c.req.param('id')), withoutUndefined(body.data)));
+  });
+
+  app.post('/:id/move', ...counterOnly, async (c) => {
+    const body = moveBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({ equipment: await moveEquipment(deps, actorOf(c.get('auth')), equipmentId(c.req.param('id')), body.data.siteId) });
+  });
+
+  // 保留網址上的設備，把 duplicateId 合併進來。
+  app.post('/:id/merge', ...counterOnly, async (c) => {
+    const body = mergeBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({ equipment: await mergeEquipment(deps, actorOf(c.get('auth')), equipmentId(c.req.param('id')), body.data.duplicateId) });
   });
 
   return app;
