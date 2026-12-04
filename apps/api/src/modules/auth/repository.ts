@@ -48,6 +48,10 @@ export async function deleteSession(tx: Tx, tokenHash: string): Promise<void> {
   await tx`DELETE FROM sessions WHERE token_hash = ${tokenHash}`;
 }
 
+export async function deleteSessionsOfAccount(tx: Tx, accountId: string): Promise<void> {
+  await tx`DELETE FROM sessions WHERE account_id = ${accountId}`;
+}
+
 /** 必須在 withProvider 交易內呼叫；帳號與維保商都由 RLS 限定為目前維保商。 */
 export async function loadIdentity(
   tx: Tx,
