@@ -6,6 +6,7 @@ import EquipmentView from './views/EquipmentView.vue';
 import IntakeView from './views/IntakeView.vue';
 import ContractsView from './views/ContractsView.vue';
 import MaintenanceView from './views/MaintenanceView.vue';
+import TechView from './views/TechView.vue';
 import LoginView from './views/LoginView.vue';
 
 export const router = createRouter({
@@ -18,6 +19,7 @@ export const router = createRouter({
     { path: '/intake', name: 'intake', component: IntakeView },
     { path: '/contracts', name: 'contracts', component: ContractsView },
     { path: '/maintenance', name: 'maintenance', component: MaintenanceView },
+    { path: '/tech', name: 'tech', component: TechView },
   ],
 });
 

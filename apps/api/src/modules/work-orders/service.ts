@@ -3,9 +3,11 @@ import type { Tx } from '../../db/client';
 import { withProvider } from '../../db/tenant';
 import { listProviderTechnicians } from '../accounts/service';
 import { recordOperation } from '../audit/service';
+import { hasAnyRole, type Role } from '../auth/roles';
 import type { AuthDeps } from '../auth/service';
 import { CustomerError, getCustomer, getSite, type CustomerView, type SiteView } from '../customers/service';
 import { listProviderEquipment } from '../equipment/service';
+import { todayInTaipei } from '../maintenance/due-dates';
 import {
   assignmentsOf,
   callsOf,
@@ -15,13 +17,18 @@ import {
   insertCall,
   insertEquipmentLinks,
   insertWorkOrder,
+  isAssigned,
+  isAssignedToSite as isAssignedToSiteRow,
   latestCompletedSince,
   latestSummaryByEquipment,
+  listAssignedOpen,
   listOpenSummariesBySites,
   listWorkOrders,
   lockWorkOrder,
   replaceAssignments,
+  summariesByIds,
   updateDispatch,
+  updateStatus,
   type AssignmentRow,
   type CallRow,
   type PersonSnapshot,
@@ -42,7 +49,8 @@ export type WorkOrderErrorCode =
   | 'equipment_not_at_site'
   | 'invalid_technician'
   | 'lead_required'
-  | 'work_order_closed';
+  | 'work_order_closed'
+  | 'not_assigned';
 
 export class WorkOrderError extends Error {
   constructor(readonly code: WorkOrderErrorCode) {
@@ -159,6 +167,17 @@ const assignmentSnapshot = (w: Pick<WorkOrderView, 'status' | 'leadTechnicianId'
   assistantTechnicianIds: w.assistantTechnicianIds,
   scheduledStart: w.scheduledStart,
   scheduledEnd: w.scheduledEnd,
+});
+
+/** 誰在讀：櫃檯、對帳人員、負責人看全部工單；只有技師角色的帳號只看指派給自己的。 */
+export interface Viewer {
+  accountId: string;
+  seesAll: boolean;
+}
+
+export const viewerOf = (account: { id: string; roles: readonly Role[] }): Viewer => ({
+  accountId: account.id,
+  seesAll: hasAnyRole(account.roles, ['counter', 'reconciler']),
 });
 
 export async function createWorkOrder(deps: Deps, actor: Actor, input: CreateWorkOrderInput): Promise<WorkOrderView> {
@@ -285,6 +304,62 @@ export async function addCall(deps: Deps, actor: Actor, workOrderId: string, inp
       createdAt: now,
     });
   });
+}
+
+// ---- 技師端：只看指派給自己（主責或協助）的工單 ----
+
+/** 今天要處理的指派（規則見 listAssignedOpen）。 */
+export function listAssignedWorkOrders(deps: Deps, providerId: string, accountId: string): Promise<WorkOrderView[]> {
+  const today = todayInTaipei(deps.clock.now());
+  return withProvider(deps.sql, providerId, async (tx) => toViews(tx, await listAssignedOpen(tx, accountId, today)));
+}
+
+/** 工單不存在回 work_order_not_found；技師讀不是指派給自己的工單回 not_assigned。 */
+export async function readableWorkOrder(tx: Tx, viewer: Viewer, id: string): Promise<WorkOrderRow> {
+  const row = await findWorkOrder(tx, id);
+  if (!row) throw new WorkOrderError('work_order_not_found');
+  if (!viewer.seesAll && !(await isAssigned(tx, viewer.accountId, id))) throw new WorkOrderError('not_assigned');
+  return row;
+}
+
+export function getWorkOrderFor(deps: Deps, providerId: string, viewer: Viewer, id: string): Promise<WorkOrderView> {
+  return withProvider(deps.sql, providerId, async (tx) => {
+    await readableWorkOrder(tx, viewer, id);
+    return viewOf(tx, id);
+  });
+}
+
+/** 讀該據點設備的履歷：看全部的角色一律可以，技師須被指派過這個據點的工單。 */
+export async function mayReadSite(tx: Tx, viewer: Viewer, siteId: string): Promise<boolean> {
+  return viewer.seesAll || isAssignedToSiteRow(tx, viewer.accountId, siteId);
+}
+
+export function isAssignedToSite(deps: Deps, providerId: string, accountId: string, siteId: string): Promise<boolean> {
+  return withProvider(deps.sql, providerId, (tx) => isAssignedToSiteRow(tx, accountId, siteId));
+}
+
+/**
+ * 到場要寫入前呼叫：鎖住工單，確認帳號被指派、工單未結；第一次到場把「已派工」轉為「處理中」。
+ * 與重新派工共用同一把工單列鎖，所以改派與到場不會交錯。
+ */
+export async function lockWorkOrderForVisit(tx: Tx, accountId: string, id: string): Promise<WorkOrderRow> {
+  const current = await lockWorkOrder(tx, id);
+  if (!current) throw new WorkOrderError('work_order_not_found');
+  if (!(await isAssigned(tx, accountId, id))) throw new WorkOrderError('not_assigned');
+  if (!isOpen(current.status)) throw new WorkOrderError('work_order_closed');
+  if (current.status !== 'dispatched') return current;
+  await updateStatus(tx, id, 'in_progress');
+  return { ...current, status: 'in_progress' };
+}
+
+/** 工單上被指派的帳號（主責與協助）。 */
+export async function assignedAccountIds(tx: Tx, workOrderId: string): Promise<string[]> {
+  return ((await assignmentsOf(tx, [workOrderId])).get(workOrderId) ?? []).map((a) => a.accountId);
+}
+
+/** 履歷與用料列表上顯示工單用的精簡內容。 */
+export function findWorkOrderSummaries(tx: Tx, ids: string[]): Promise<Map<string, WorkOrderSummary>> {
+  return summariesByIds(tx, ids);
 }
 
 // ---- 給接單搜尋讀取（需在 withProvider 交易內呼叫，同 files/service 的 findFile） ----

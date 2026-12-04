@@ -23,6 +23,7 @@ async function leave() {
       <RouterLink :to="{ name: 'equipment' }">設備</RouterLink>
       <RouterLink :to="{ name: 'contracts' }">合約</RouterLink>
       <RouterLink :to="{ name: 'maintenance' }">保養範本與排程</RouterLink>
+      <RouterLink :to="{ name: 'tech' }">技師（今日指派）</RouterLink>
     </nav>
   </main>
 </template>

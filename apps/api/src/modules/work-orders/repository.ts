@@ -278,6 +278,49 @@ export async function latestCompletedSince(tx: Tx, equipmentIds: string[], since
   return new Map(rows.map((r: Record<string, any>) => [r.linked_equipment_id as string, toSummary(r)]));
 }
 
+// ---- 技師端：指派範圍內的唯讀查詢 ----
+
+export async function isAssigned(tx: Tx, accountId: string, workOrderId: string): Promise<boolean> {
+  const [row] = await tx`SELECT 1 AS found FROM work_order_assignments WHERE work_order_id = ${workOrderId} AND account_id = ${accountId}`;
+  return row !== undefined;
+}
+
+/** 帳號是否被指派過該據點的任何工單（不分狀態）；技師讀設備履歷的範圍。 */
+export async function isAssignedToSite(tx: Tx, accountId: string, siteId: string): Promise<boolean> {
+  const [row] = await tx`
+    SELECT 1 AS found FROM work_order_assignments a JOIN work_orders w ON w.id = a.work_order_id
+    WHERE a.account_id = ${accountId} AND w.site_id = ${siteId}
+    LIMIT 1`;
+  return row !== undefined;
+}
+
+/**
+ * 指派給帳號（主責或協助）的未結工單，今天（台北日期，YYYY-MM-DD）要處理的：沒有約定時段，或約定時段開始日不晚於今天（逾期未做的也留著）。
+ * 約定時段早的在前，沒有時段的排在後面。
+ */
+export async function listAssignedOpen(tx: Tx, accountId: string, today: string): Promise<WorkOrderRow[]> {
+  const rows = await tx`
+    SELECT w.*, w.seq::int AS number FROM work_orders w
+    WHERE w.id IN (SELECT work_order_id FROM work_order_assignments WHERE account_id = ${accountId})
+      AND NOT (w.status = ANY(${closedStatuses(tx)}))
+      AND (w.scheduled_start IS NULL OR (w.scheduled_start AT TIME ZONE 'Asia/Taipei')::date <= ${today}::date)
+    ORDER BY w.scheduled_start NULLS LAST, w.seq`;
+  return rows.map(toWorkOrder);
+}
+
+export async function updateStatus(tx: Tx, id: string, status: WorkOrderStatus): Promise<void> {
+  await tx`UPDATE work_orders SET status = ${status} WHERE id = ${id}`;
+}
+
+export async function summariesByIds(tx: Tx, ids: string[]): Promise<Map<string, WorkOrderSummary>> {
+  if (ids.length === 0) return new Map();
+  const rows = await tx`
+    SELECT w.id, w.seq::int AS number, w.kind, w.status, w.reported_text, w.called_at, w.completed_at,
+           ARRAY(SELECT e.equipment_id FROM work_order_equipment e WHERE e.work_order_id = w.id ORDER BY e.equipment_id) AS equipment_ids
+    FROM work_orders w WHERE w.id = ANY(${tx.array(ids, 'UUID')}::uuid[])`;
+  return new Map(rows.map((r: Record<string, any>) => [r.id as string, toSummary(r)]));
+}
+
 export async function getReworkWindowDays(tx: Tx): Promise<number> {
   const [row] = await tx`SELECT rework_window_days FROM providers`;
   return row.rework_window_days;

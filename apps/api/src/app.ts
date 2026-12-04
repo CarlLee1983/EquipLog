@@ -13,6 +13,7 @@ import { searchRoutes } from './modules/search/routes';
 import { workOrderRoutes } from './modules/work-orders/routes';
 import { contractRoutes } from './modules/contracts/routes';
 import { maintenanceRoutes } from './modules/maintenance/routes';
+import { equipmentHistoryRoutes, technicianRoutes, visitRoutes, workOrderVisitRoutes } from './modules/visits/routes';
 
 export interface AppDeps {
   sql: Sql;
@@ -42,6 +43,10 @@ export function createApp({ sql, clock, storage, config }: AppDeps) {
   app.route('/api/search', searchRoutes(authDeps));
   app.route('/api/contracts', contractRoutes(authDeps));
   app.route('/api/maintenance', maintenanceRoutes(authDeps));
+  app.route('/api/work-orders', workOrderVisitRoutes(authDeps));
+  app.route('/api/visits', visitRoutes(authDeps));
+  app.route('/api/equipment', equipmentHistoryRoutes(authDeps));
+  app.route('/api/technician', technicianRoutes(authDeps));
 
   return app;
 }
