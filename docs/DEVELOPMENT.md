@@ -119,9 +119,16 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `apps/api/migrations`、`src/db` | `bun run test`（尤其 `test/db/rls.test.ts`、`test/db/migrations.test.ts`） |
 | `modules/auth`、`modules/providers` | `bun run test`（`auth.test.ts`、`roles.test.ts`、`providers.test.ts`） |
 | `modules/accounts`、`modules/audit` | `bun run test`（`accounts.test.ts`、`audit.test.ts`，另跑 `test/db/migrations.test.ts`） |
+| `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
+
+## 檔案與簽名網址（#18）
+
+- 檔案走 `modules/files`：`PUT /api/files/:id`（id 由呼叫端產生，同 id 同內容重送冪等）、`GET /api/files/:id/url`（權限檢查後簽發 5 分鐘有效的簽名網址）。其他模組要引用檔案（照片、憑證、PDF）時存檔案 id，驗證存在用 `files/service.ts` 的 `findFile(tx, id)`，不要自己拼物件路徑。
+- 物件路徑 `<維保商 id>/files/<檔案 id>`；儲存桶不開放匿名讀取。簽名涵蓋主機名，所以簽名用 `S3_PUBLIC_ENDPOINT`（瀏覽器連得到的位址），上傳用 `S3_ENDPOINT`（容器內位址）；沒設 `S3_PUBLIC_ENDPOINT` 時兩者相同。
+- 測試用 `client.upload('PUT', path, bytes, contentType)` 送原始位元組；測試連 `127.0.0.1:59000` 的 `equiplog` 桶（`test/support/env.ts` 的 `testS3`）。
 
 ## 部署與環境備註
 

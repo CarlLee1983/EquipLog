@@ -1,0 +1,145 @@
+import type { Tx } from '../../db/client';
+
+export interface CategoryRow {
+  id: string;
+  name: string;
+  createdAt: Date;
+}
+
+export interface EquipmentRow {
+  id: string;
+  siteId: string;
+  categoryId: string;
+  brand: string | null;
+  model: string | null;
+  serialNumber: string | null;
+  aliases: string[];
+  location: string | null;
+  /** YYYY-MM-DD；原廠保固只是參考資訊，不參與計費（GLOSSARY「保固」）。 */
+  warrantyExpiresOn: string | null;
+  photoFileId: string | null;
+  createdAt: Date;
+}
+
+/** 可由使用者編輯的欄位（據點由搬移功能處理，不在此）。 */
+export type EquipmentFields = Omit<EquipmentRow, 'id' | 'siteId' | 'createdAt'>;
+
+const toCategory = (row: Record<string, any>): CategoryRow => ({ id: row.id, name: row.name, createdAt: row.created_at });
+
+const toEquipment = (row: Record<string, any>): EquipmentRow => ({
+  id: row.id,
+  siteId: row.site_id,
+  categoryId: row.category_id,
+  brand: row.brand,
+  model: row.model,
+  serialNumber: row.serial_number,
+  aliases: row.aliases,
+  location: row.location,
+  warrantyExpiresOn: row.warranty_expires_on,
+  photoFileId: row.photo_file_id,
+  createdAt: row.created_at,
+});
+
+// ---- 種類 ----
+
+export async function insertCategory(tx: Tx, category: { providerId: string; name: string; createdAt: Date }): Promise<CategoryRow> {
+  const [row] = await tx`
+    INSERT INTO equipment_categories (provider_id, name, created_at)
+    VALUES (${category.providerId}, ${category.name}, ${category.createdAt})
+    RETURNING id, name, created_at`;
+  return toCategory(row);
+}
+
+export async function listCategories(tx: Tx): Promise<CategoryRow[]> {
+  const rows = await tx`SELECT id, name, created_at FROM equipment_categories ORDER BY created_at, name`;
+  return rows.map(toCategory);
+}
+
+export async function findCategory(tx: Tx, id: string): Promise<CategoryRow | null> {
+  const [row] = await tx`SELECT id, name, created_at FROM equipment_categories WHERE id = ${id}`;
+  return row ? toCategory(row) : null;
+}
+
+export async function lockCategory(tx: Tx, id: string): Promise<CategoryRow | null> {
+  const [row] = await tx`SELECT id, name, created_at FROM equipment_categories WHERE id = ${id} FOR UPDATE`;
+  return row ? toCategory(row) : null;
+}
+
+export async function updateCategoryName(tx: Tx, id: string, name: string): Promise<CategoryRow> {
+  const [row] = await tx`UPDATE equipment_categories SET name = ${name} WHERE id = ${id} RETURNING id, name, created_at`;
+  return toCategory(row);
+}
+
+export async function deleteCategory(tx: Tx, id: string): Promise<void> {
+  await tx`DELETE FROM equipment_categories WHERE id = ${id}`;
+}
+
+// ---- 設備 ----
+
+export async function insertEquipment(
+  tx: Tx,
+  equipment: EquipmentFields & { providerId: string; siteId: string; createdAt: Date },
+): Promise<string> {
+  const [row] = await tx`
+    INSERT INTO equipment (provider_id, site_id, category_id, brand, model, serial_number, aliases, location,
+                           warranty_expires_on, photo_file_id, created_at)
+    VALUES (${equipment.providerId}, ${equipment.siteId}, ${equipment.categoryId}, ${equipment.brand}, ${equipment.model},
+            ${equipment.serialNumber}, ${tx.array(equipment.aliases, 'TEXT')}, ${equipment.location},
+            ${equipment.warrantyExpiresOn}::date, ${equipment.photoFileId}, ${equipment.createdAt})
+    RETURNING id`;
+  return row.id;
+}
+
+/** siteId 省略列全部。 */
+export async function listEquipment(tx: Tx, siteId?: string): Promise<EquipmentRow[]> {
+  const rows = await tx`
+    SELECT id, site_id, category_id, brand, model, serial_number, aliases, location,
+           to_char(warranty_expires_on, 'YYYY-MM-DD') AS warranty_expires_on, photo_file_id, created_at
+    FROM equipment
+    WHERE (${siteId ?? null}::uuid IS NULL OR site_id = ${siteId ?? null})
+    ORDER BY created_at, id`;
+  return rows.map(toEquipment);
+}
+
+export async function findEquipment(tx: Tx, id: string): Promise<EquipmentRow | null> {
+  const [row] = await tx`
+    SELECT id, site_id, category_id, brand, model, serial_number, aliases, location,
+           to_char(warranty_expires_on, 'YYYY-MM-DD') AS warranty_expires_on, photo_file_id, created_at
+    FROM equipment WHERE id = ${id}`;
+  return row ? toEquipment(row) : null;
+}
+
+/** 鎖住該列直到交易結束；RLS 之外的維保商讀不到，回 false。 */
+export async function lockEquipment(tx: Tx, id: string): Promise<boolean> {
+  const rows = await tx`SELECT id FROM equipment WHERE id = ${id} FOR UPDATE`;
+  return rows.length > 0;
+}
+
+export async function updateEquipment(tx: Tx, id: string, values: EquipmentFields): Promise<void> {
+  await tx`
+    UPDATE equipment
+    SET category_id = ${values.categoryId}, brand = ${values.brand}, model = ${values.model},
+        serial_number = ${values.serialNumber}, aliases = ${tx.array(values.aliases, 'TEXT')}, location = ${values.location},
+        warranty_expires_on = ${values.warrantyExpiresOn}::date, photo_file_id = ${values.photoFileId}
+    WHERE id = ${id}`;
+}
+
+/** 與給定設備同據點、同品牌同型號（忽略大小寫）的其他設備 id；品牌或型號缺任一就不比對。 */
+export async function findSameBrandModel(tx: Tx, equipment: EquipmentRow): Promise<string[]> {
+  if (equipment.brand === null || equipment.model === null) return [];
+  const rows = await tx`
+    SELECT id FROM equipment
+    WHERE site_id = ${equipment.siteId} AND lower(brand) = lower(${equipment.brand}) AND lower(model) = lower(${equipment.model})
+      AND id <> ${equipment.id}
+    ORDER BY id`;
+  return rows.map((row: { id: string }) => row.id);
+}
+
+/** 同維保商（RLS 範圍）內序號相同（忽略大小寫）的其他設備 id；序號空白不比對。 */
+export async function findSameSerial(tx: Tx, equipment: EquipmentRow): Promise<string[]> {
+  if (equipment.serialNumber === null) return [];
+  const rows = await tx`
+    SELECT id FROM equipment WHERE lower(serial_number) = lower(${equipment.serialNumber}) AND id <> ${equipment.id}
+    ORDER BY id`;
+  return rows.map((row: { id: string }) => row.id);
+}
