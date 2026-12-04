@@ -38,6 +38,7 @@ import {
 } from './repository';
 import { CLOSED_STATUSES, type WorkOrderKind, type WorkOrderStatus } from './status';
 
+export { reassignEquipment as reassignWorkOrderEquipment } from './repository';
 export type { PersonSnapshot, WorkOrderSummary } from './repository';
 
 const DAY_MS = 24 * 60 * 60 * 1000;

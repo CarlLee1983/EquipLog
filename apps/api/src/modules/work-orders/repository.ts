@@ -325,3 +325,13 @@ export async function getReworkWindowDays(tx: Tx): Promise<number> {
   const [row] = await tx`SELECT rework_window_days FROM providers`;
   return row.rework_window_days;
 }
+
+/** 設備合併：被合併設備的工單關聯改指向保留的設備（同一張工單已有保留設備的，直接捨棄重複的那列）；回傳處理的列數。 */
+export async function reassignEquipment(tx: Tx, fromId: string, toId: string): Promise<number> {
+  await tx`
+    DELETE FROM work_order_equipment f
+    WHERE f.equipment_id = ${fromId}
+      AND EXISTS (SELECT 1 FROM work_order_equipment t WHERE t.work_order_id = f.work_order_id AND t.equipment_id = ${toId})`;
+  const rows = await tx`UPDATE work_order_equipment SET equipment_id = ${toId} WHERE equipment_id = ${fromId} RETURNING work_order_id`;
+  return rows.length;
+}

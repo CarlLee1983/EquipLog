@@ -15,6 +15,10 @@ export function isExclusionViolation(error: unknown): boolean {
   return error instanceof SQL.PostgresError && error.errno === '23P01';
 }
 
+export function isCheckViolation(error: unknown): boolean {
+  return error instanceof SQL.PostgresError && error.errno === '23514';
+}
+
 export function isForeignKeyViolation(error: unknown): boolean {
   return error instanceof SQL.PostgresError && error.errno === '23503';
 }

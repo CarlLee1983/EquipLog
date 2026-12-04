@@ -155,6 +155,12 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 同一台設備有效期間不重疊由 `contract_equipment` 的排除約束保證（`coverage` 是合約起訖日與換客戶日交集後的 daterange，由程式維護）；約束為 DEFERRABLE，交易內寫完先查重疊回報設備，並行衝突在 COMMIT 由資料庫擋下，兩者都回 409 `equipment_overlap`。
 - **設備換到其他客戶（搬店，#25）必須在同一個交易內呼叫 `endCoverageOnMove(tx, clock, actor, { equipmentId, newCustomerId, movedOn })`**：該日起（含）不再涵蓋、之前不變，並寫操作紀錄；新據點客戶待確認時 `newCustomerId` 為 null；搬到同一客戶的其他據點不受影響。
 
+## 設備搬店與合併（#25）
+
+- `modules/equipment/relocation.ts`：`POST /api/equipment/:id/move {siteId}`（櫃檯）結束舊據點的期間、開始新據點的期間（表 `equipment_locations`，migration t025_01；`GET /api/equipment/:id/locations` 讀歷程），店內位置清空、別名保留，並在同一個交易內呼叫 `endCoverageOnMove`（搬移日＝台北時間今天）。設備建立時（`createEquipment`）一併寫第一段期間，每台設備至多一段未結束的期間（部分唯一索引）。
+- `POST /api/equipment/:id/merge {duplicateId}`（櫃檯）：保留網址上的設備，把被合併設備的工單關聯、檢查／用料／工時、合約成員、保養排程改指向它，再刪除被合併的設備與它的位置歷程；寫 `equipment.merged` 操作紀錄（前後內容與移動筆數）。各表的改指向函式由各自的模組匯出（`reassignWorkOrderEquipment`、`reassignVisitEquipment`、`reassignContractEquipment`、`reassignScheduleEquipment`）；**新資料表若有外鍵指向 `equipment`，要補上改指向，並更新 `relocation.test.ts` 的外鍵清單測試**。
+- 合併的衝突：同一張工單／同一份合約／同一個排程兩台都在時只留保留的那台；同一次到場同一位技師兩台都記過工時時相加（超過單列 24 小時 409 `merge_labor_overflow`）；保留設備因此與別份合約涵蓋期間重疊 409 `merge_coverage_conflict`。兩筆互相合併時依 id 順序鎖列，不會死結。
+
 ## 保養範本與排程（#29）
 
 - 模組 `modules/maintenance`，路由 `/api/maintenance`（`/templates`、`/schedules`），讀寫都限負責人。範本修改（`PATCH /templates/:id`，name、items 可只帶一個）新增一個版本，版本表只增不刪；內容沒有實際變更不新增版本。項目類型 `check`／`number`（必有 `unit`、`min`、`max`）／`text`／`photo`，皆有 `required`。
