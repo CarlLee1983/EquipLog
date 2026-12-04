@@ -1,7 +1,7 @@
 import { withProvider } from '../../db/tenant';
 import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
-import { getReworkWindowDays } from '../work-orders/service';
+import { getReworkWindowDays, setReworkWindowDays } from './repository';
 
 export interface ProviderSettings {
   /** 設備在這個天數內有完工工單時，接單搜尋提示可能是回修（GLOSSARY「疑似回修」）。 */
@@ -22,7 +22,7 @@ export function updateProviderSettings(
   return withProvider(deps.sql, actor.providerId, async (tx) => {
     const before = await getReworkWindowDays(tx);
     if (before === input.reworkWindowDays) return { reworkWindowDays: before };
-    await tx`UPDATE providers SET rework_window_days = ${input.reworkWindowDays} WHERE id = ${actor.providerId}`;
+    await setReworkWindowDays(tx, actor.providerId, input.reworkWindowDays);
     await recordOperation(tx, deps.clock, {
       providerId: actor.providerId,
       actorAccountId: actor.accountId,

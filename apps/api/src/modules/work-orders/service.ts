@@ -8,12 +8,12 @@ import type { AuthDeps } from '../auth/service';
 import { CustomerError, findCustomerIn, findSiteIn, getCustomer, getSite, type CustomerView, type SiteView } from '../customers/service';
 import { listProviderEquipment } from '../equipment/service';
 import { todayInTaipei } from '../maintenance/due-dates';
+import { getReworkWindowDays } from '../providers/service';
 import {
   assignmentsOf,
   callsOf,
   equipmentIdsOf,
   findWorkOrder,
-  getReworkWindowDays,
   insertCall,
   insertEquipmentLinks,
   insertWorkOrder,
@@ -38,7 +38,7 @@ import {
 } from './repository';
 import { CLOSED_STATUSES, type WorkOrderKind, type WorkOrderStatus } from './status';
 
-export { findWorkOrder, getReworkWindowDays, markBillingLocked, insertEquipmentLinks as linkWorkOrderEquipment, lockWorkOrder, reassignEquipment as reassignWorkOrderEquipment } from './repository';
+export { findWorkOrder, markBillingLocked, insertEquipmentLinks as linkWorkOrderEquipment, lockWorkOrder, reassignEquipment as reassignWorkOrderEquipment } from './repository';
 export type { PersonSnapshot, WorkOrderRow, WorkOrderSummary } from './repository';
 
 const DAY_MS = 24 * 60 * 60 * 1000;

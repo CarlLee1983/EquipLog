@@ -393,11 +393,6 @@ export async function summariesByIds(tx: Tx, ids: string[]): Promise<Map<string,
   return new Map(rows.map((r: Record<string, any>) => [r.id as string, toSummary(r)]));
 }
 
-export async function getReworkWindowDays(tx: Tx): Promise<number> {
-  const [row] = await tx`SELECT rework_window_days FROM providers`;
-  return row.rework_window_days;
-}
-
 /** 設備合併：被合併設備的工單關聯改指向保留的設備（同一張工單已有保留設備的，直接捨棄重複的那列）；回傳處理的列數。 */
 export async function reassignEquipment(tx: Tx, fromId: string, toId: string): Promise<number> {
   await tx`
