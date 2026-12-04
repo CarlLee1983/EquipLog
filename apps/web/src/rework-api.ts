@@ -1,4 +1,4 @@
-import { send } from './api';
+import { ok, send } from './api';
 
 export type ReworkVerdict = 'free' | 'partial' | 'regular';
 
@@ -42,12 +42,6 @@ export interface ReworkScreen {
     visits: { id: string; startedAt: string; parts: { name: string; quantity: number; unit: string | null }[] }[];
     details: ReworkDetail[];
   };
-}
-
-async function ok(res: Response): Promise<Response> {
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  throw new Error(body?.error ?? `HTTP ${res.status}`);
 }
 
 export async function fetchWorkOrderOptions(): Promise<WorkOrderOption[]> {

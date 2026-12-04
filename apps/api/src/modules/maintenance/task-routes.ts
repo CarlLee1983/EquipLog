@@ -6,6 +6,7 @@ import type { AuthDeps } from '../auth/service';
 import { WORK_ORDER_ERROR_STATUS } from '../work-orders/routes';
 import { WorkOrderError, viewerOf } from '../work-orders/service';
 import { TaskError, listTaskWarnings, listWorkOrderTasks, openEmergencyFromTask, recordTaskResults, type TaskErrorCode } from './tasks';
+import { actorOf, readJson } from '../../http';
 
 const TASK_ERROR_STATUS: Record<TaskErrorCode, 400 | 404 | 409> = {
   task_not_found: 404,
@@ -16,8 +17,6 @@ const TASK_ERROR_STATUS: Record<TaskErrorCode, 400 | 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ providerId: auth.providerId, accountId: auth.account.id });
 
 // value 的型別要對照任務複製的項目才知道，由 service 檢查；這裡只擋形狀。
 const resultsBody = z

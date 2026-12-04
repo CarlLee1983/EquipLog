@@ -14,6 +14,7 @@ import {
   type AccountErrorCode,
 } from './service';
 import type { AccountRow } from './repository';
+import { actorOf, readJson } from '../../http';
 
 const roles = z
   .array(z.enum(ROLES))
@@ -46,10 +47,6 @@ const accountView = (a: AccountRow) => ({
 export function accountRoutes(deps: AuthDeps) {
   const app = new Hono<AuthEnv>();
   const ownerOnly = [requireAuth(deps), requireRole()] as const;
-  const actorOf = (auth: { providerId: string; account: { id: string } }) => ({
-    providerId: auth.providerId,
-    accountId: auth.account.id,
-  });
 
   app.onError((error, c) => {
     if (error instanceof AccountError) return c.json({ error: error.code }, STATUS[error.code]);
@@ -62,7 +59,7 @@ export function accountRoutes(deps: AuthDeps) {
   });
 
   app.post('/invitations', ...ownerOnly, async (c) => {
-    const body = inviteBody.safeParse(await c.req.json().catch(() => null));
+    const body = inviteBody.safeParse(await readJson(c));
     if (!body.success) return c.json({ error: 'invalid_request' }, 400);
     const { invitation, token } = await inviteAccount(deps, actorOf(c.get('auth')), body.data);
     return c.json(
@@ -82,14 +79,14 @@ export function accountRoutes(deps: AuthDeps) {
 
   // 受邀者還沒有帳號，不需登入；權杖本身就是憑證。
   app.post('/invitations/accept', async (c) => {
-    const body = acceptBody.safeParse(await c.req.json().catch(() => null));
+    const body = acceptBody.safeParse(await readJson(c));
     if (!body.success) return c.json({ error: 'invalid_request' }, 400);
     const account = await acceptInvitation(deps, body.data);
     return c.json({ account: accountView(account) }, 201);
   });
 
   app.patch('/:id', ...ownerOnly, async (c) => {
-    const body = changeRolesBody.safeParse(await c.req.json().catch(() => null));
+    const body = changeRolesBody.safeParse(await readJson(c));
     if (!body.success) return c.json({ error: 'invalid_request' }, 400);
     const account = await changeRoles(deps, actorOf(c.get('auth')), c.req.param('id'), body.data.roles);
     return c.json({ account: accountView(account) });

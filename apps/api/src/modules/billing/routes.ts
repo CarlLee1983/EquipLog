@@ -18,6 +18,7 @@ import {
   runStatementDraft,
   type BillingErrorCode,
 } from './statements';
+import { actorOf, readJson } from '../../http';
 
 type RouteDeps = AuthDeps & { storage: ObjectStorage };
 
@@ -33,8 +34,6 @@ const BILLING_ERROR_STATUS: Record<BillingErrorCode, 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ providerId: auth.providerId, accountId: auth.account.id });
 
 const draftBody = z.strictObject({ customerId: uuid, month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 const confirmBody = z.strictObject({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) });

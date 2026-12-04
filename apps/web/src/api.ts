@@ -12,6 +12,16 @@ export async function send(method: string, path: string, body?: unknown): Promis
   });
 }
 
+/**
+ * 非 2xx 就丟出錯誤碼（API 的 error 欄位），讓畫面顯示。
+ * translate 可把特定的錯誤內容轉成專屬的錯誤型別（例如樂觀鎖衝突要帶目前版本）。
+ */
+export async function ok(res: Response, translate?: (body: any) => Error | null): Promise<Response> {
+  if (res.ok) return res;
+  const body = await res.json().catch(() => null);
+  throw translate?.(body) ?? new Error(body?.error ?? `HTTP ${res.status}`);
+}
+
 /** 目前登入者；未登入回 null。 */
 export async function fetchMe(): Promise<Identity | null> {
   const res = await send('GET', '/api/auth/me');

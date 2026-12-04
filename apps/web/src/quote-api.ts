@@ -1,4 +1,4 @@
-import { send } from './api';
+import { ok as checked, send } from './api';
 import type { PriceItemKind } from './price-list-api';
 
 export type QuoteLineKind = PriceItemKind | 'other';
@@ -65,12 +65,7 @@ export class VersionConflictError extends Error {
   }
 }
 
-async function ok(res: Response): Promise<Response> {
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  if (body?.error === 'version_conflict') throw new VersionConflictError(body.currentVersion);
-  throw new Error(body?.error ?? `HTTP ${res.status}`);
-}
+const ok = (res: Response) => checked(res, (body) => (body?.error === 'version_conflict' ? new VersionConflictError(body.currentVersion) : null));
 
 /** 還沒有報價回 null。 */
 export async function fetchQuote(workOrderId: string, version?: number): Promise<Quote | null> {

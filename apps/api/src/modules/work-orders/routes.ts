@@ -17,6 +17,7 @@ import {
 } from './service';
 import { WORK_ORDER_KINDS, HOLD_REASONS } from './status';
 import { cancelWorkOrder, completeWorkOrder, holdWorkOrder, listHeldWorkOrders, resumeWorkOrder, type AfterClose, type LifecycleActor } from './lifecycle';
+import { actorOf, readJson } from '../../http';
 
 export const WORK_ORDER_ERROR_STATUS: Record<WorkOrderErrorCode, 400 | 403 | 404 | 409> = {
   site_not_found: 404,
@@ -34,11 +35,6 @@ export const WORK_ORDER_ERROR_STATUS: Record<WorkOrderErrorCode, 400 | 403 | 404
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({
-  providerId: auth.providerId,
-  accountId: auth.account.id,
-});
 
 const person = z
   .union([

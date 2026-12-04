@@ -296,7 +296,7 @@ describe('權限與租戶隔離', () => {
   });
 });
 
-describe('同據點補來電（掛到這張工單）', () => {
+describe('同據點補來電到既有工單', () => {
   test('在未結工單上補一筆來電紀錄，不新開工單；來電者可從聯絡人挑選或手打', async () => {
     const s = await seed();
     const workOrder = await createWorkOrder(s.counter, { siteId: s.site.id, equipmentIds: [s.bigFridge.id] });

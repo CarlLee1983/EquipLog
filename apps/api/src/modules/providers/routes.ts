@@ -4,6 +4,7 @@ import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
 import type { AuthDeps } from '../auth/service';
 import { getCurrentProvider } from './service';
 import { MAX_REWORK_WINDOW_DAYS, getProviderSettings, updateProviderSettings } from './settings';
+import { readJson } from '../../http';
 
 const settingsBody = z.strictObject({ reworkWindowDays: z.number().int().min(1).max(MAX_REWORK_WINDOW_DAYS) });
 
@@ -22,7 +23,7 @@ export function providerRoutes(deps: AuthDeps) {
   );
 
   app.put('/settings', requireAuth(deps), requireRole(), async (c) => {
-    const body = settingsBody.safeParse(await c.req.json().catch(() => null));
+    const body = settingsBody.safeParse(await readJson(c));
     if (!body.success) return c.json({ error: 'invalid_request' }, 400);
     const { providerId, account } = c.get('auth');
     return c.json({ settings: await updateProviderSettings(deps, { providerId, accountId: account.id }, body.data) });

@@ -8,6 +8,7 @@ import { WorkOrderError, getWorkOrder, viewerOf } from '../work-orders/service';
 import { AUTHORIZATION_DECISIONS, AUTHORIZATION_METHODS, QUOTE_LINE_KINDS } from './kinds';
 import { renderQuoteSheet } from './print';
 import { QuoteError, getQuote, listAuthorizers, recordAuthorization, reviseQuote, type QuoteErrorCode } from './service';
+import { actorOf, readJson } from '../../http';
 
 const QUOTE_ERROR_STATUS: Record<QuoteErrorCode, 403 | 404 | 409> = {
   quote_not_found: 404,
@@ -19,8 +20,6 @@ const QUOTE_ERROR_STATUS: Record<QuoteErrorCode, 403 | 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ providerId: auth.providerId, accountId: auth.account.id });
 
 const nullable = <T extends z.ZodTypeAny>(schema: T) => schema.nullish().transform((value): z.infer<T> | null => value ?? null);
 

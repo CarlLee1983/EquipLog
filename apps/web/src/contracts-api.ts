@@ -1,4 +1,4 @@
-import { send } from './api';
+import { ok, send } from './api';
 
 export interface ContractMember {
   equipmentId: string;
@@ -24,13 +24,6 @@ export interface Coverage {
   startOn: string;
   endOn: string;
   covers: { labor: boolean; parts: boolean; visitFee: boolean };
-}
-
-/** 非 2xx 就丟出錯誤碼（API 的 error 欄位），讓畫面顯示。 */
-async function ok(res: Response): Promise<Response> {
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  throw new Error(body?.error ?? `HTTP ${res.status}`);
 }
 
 export async function fetchContracts(): Promise<Contract[]> {

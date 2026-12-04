@@ -1,4 +1,4 @@
-import { send } from './api';
+import { ok, send } from './api';
 
 export type PriceItemKind = 'part' | 'labor' | 'visit_fee';
 
@@ -14,12 +14,6 @@ export interface PriceItem {
 }
 
 export type PriceItemDraft = Omit<PriceItem, 'id'>;
-
-async function ok(res: Response): Promise<Response> {
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  throw new Error(body?.error ?? `HTTP ${res.status}`);
-}
 
 export async function fetchPriceList(): Promise<PriceItem[]> {
   return (await (await ok(await send('GET', '/api/price-list'))).json()).items;

@@ -1,4 +1,4 @@
-import { send } from './api';
+import { ok, send } from './api';
 
 export type StatementStatus = 'draft' | 'confirmed' | 'posted';
 
@@ -56,12 +56,6 @@ export interface PendingItem {
 }
 
 export const PENDING_REASON_LABEL = { customer_pending: '客戶待確認', unauthorized: '有未授權收費項目', rework_pending: '疑似回修待判定' } as const;
-
-async function ok(res: Response): Promise<Response> {
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  throw new Error(body?.error ?? `HTTP ${res.status}`);
-}
 
 export async function fetchStatements(): Promise<StatementSummary[]> {
   return (await (await ok(await send('GET', '/api/billing/statements'))).json()).statements;

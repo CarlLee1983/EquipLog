@@ -14,6 +14,7 @@ import {
   renewContract,
   type ContractErrorCode,
 } from './service';
+import { actorOf, readJson } from '../../http';
 
 const STATUS: Record<ContractErrorCode, 400 | 404 | 409> = {
   contract_not_found: 404,
@@ -27,11 +28,6 @@ const STATUS: Record<ContractErrorCode, 400 | 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({
-  providerId: auth.providerId,
-  accountId: auth.account.id,
-});
 
 const uuid = z.string().uuid();
 const equipmentIds = z

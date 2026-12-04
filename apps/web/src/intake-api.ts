@@ -1,4 +1,4 @@
-import { send } from './api';
+import { ok, send } from './api';
 import type { Contact, Site } from './customers-api';
 
 export type WorkOrderKind = 'emergency' | 'preventive' | 'other';
@@ -72,13 +72,6 @@ export interface WorkOrderDraft {
 export interface CallDraft {
   content: string;
   caller: PersonInput | null;
-}
-
-/** 非 2xx 就丟出錯誤碼（API 的 error 欄位），讓畫面顯示。 */
-async function ok(res: Response): Promise<Response> {
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  throw new Error(body?.error ?? `HTTP ${res.status}`);
 }
 
 export async function searchIntake(query: string): Promise<SiteResult[]> {

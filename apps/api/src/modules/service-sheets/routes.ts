@@ -16,6 +16,7 @@ import {
   waiveSignature,
   type ServiceSheetErrorCode,
 } from './service';
+import { actorOf, readJson } from '../../http';
 
 type RouteDeps = AuthDeps & { storage: ObjectStorage };
 
@@ -29,7 +30,6 @@ const SHEET_ERROR_STATUS: Record<ServiceSheetErrorCode, 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
 
 function onError(error: Error, c: { json: (body: object, status: 403 | 404 | 409) => Response }) {
   if (error instanceof ServiceSheetError) return c.json({ error: error.code }, SHEET_ERROR_STATUS[error.code]);
@@ -43,7 +43,6 @@ const idParam = (raw: string, error: ServiceSheetError | WorkOrderError) => {
   return id.data;
 };
 
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ providerId: auth.providerId, accountId: auth.account.id });
 
 const waiveBody = z.object({ reason: required });
 

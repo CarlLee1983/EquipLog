@@ -1,4 +1,4 @@
-import { send } from './api';
+import { ok, send } from './api';
 import { cachedFetch } from './offline/cached-fetch';
 import type { WorkOrderKind } from './intake-api';
 import type { Equipment } from './equipment-api';
@@ -74,13 +74,6 @@ export interface HistoryEntry {
   inspections: Inspection[];
   parts: Part[];
   labor: Labor[];
-}
-
-/** 非 2xx 就丟出錯誤碼（API 的 error 欄位），讓畫面顯示。 */
-async function ok(res: Response): Promise<Response> {
-  if (res.ok) return res;
-  const body = await res.json().catch(() => null);
-  throw new Error(body?.error ?? `HTTP ${res.status}`);
 }
 
 // 今日指派與工單詳情連得上就更新本機快取，離線時讀上次的（草稿要靠它選設備）。

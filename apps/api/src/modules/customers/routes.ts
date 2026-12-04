@@ -20,6 +20,7 @@ import {
   type ContactOwner,
   type CustomerErrorCode,
 } from './service';
+import { actorOf, readJson } from '../../http';
 
 const required = z.string().trim().min(1);
 // 空字串視同沒填；null 表示清空。
@@ -61,11 +62,6 @@ const STATUS: Record<CustomerErrorCode, 400 | 404> = {
 const invalidRequest = { error: 'invalid_request' } as const;
 const forbidden = { error: 'forbidden' } as const;
 
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({
-  providerId: auth.providerId,
-  accountId: auth.account.id,
-});
 
 /** 結帳日只有對帳人員（或負責人）能設定，櫃檯不行（GLOSSARY「對帳人員」、規格權限表）。 */
 const canSetBillingDay = (auth: { account: { roles: Parameters<typeof hasAnyRole>[0] } }) =>

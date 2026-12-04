@@ -7,6 +7,7 @@ import { WORK_ORDER_ERROR_STATUS } from '../work-orders/routes';
 import { WorkOrderError } from '../work-orders/service';
 import { ReworkError, getReworkScreen, judgeRework, listPendingRework, markRework, type ReworkErrorCode } from './rework';
 import { REWORK_VERDICTS } from './rework-repository';
+import { readJson } from '../../http';
 
 const REWORK_ERROR_STATUS: Record<ReworkErrorCode, 404 | 409> = {
   rework_case_not_found: 404,
@@ -20,7 +21,6 @@ const REWORK_ERROR_STATUS: Record<ReworkErrorCode, 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
 
 const markBody = z.strictObject({ originalWorkOrderId: uuid });
 const judgementBody = z

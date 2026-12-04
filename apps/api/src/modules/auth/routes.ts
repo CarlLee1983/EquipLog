@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { requireAuth, type AuthEnv } from './middleware';
 import { login, logout, type AuthDeps } from './service';
 import { SESSION_COOKIE } from './session';
+import { readJson } from '../../http';
 
 const loginBody = z.object({ email: z.string().min(1), password: z.string().min(1) });
 
@@ -16,7 +17,7 @@ export function authRoutes(deps: AuthRouteDeps) {
   const app = new Hono<AuthEnv>();
 
   app.post('/login', async (c) => {
-    const body = loginBody.safeParse(await c.req.json().catch(() => null));
+    const body = loginBody.safeParse(await readJson(c));
     if (!body.success) return c.json({ error: 'invalid_request' }, 400);
 
     const result = await login(deps, body.data);

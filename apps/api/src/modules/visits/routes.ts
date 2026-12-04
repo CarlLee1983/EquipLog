@@ -22,6 +22,7 @@ import {
   recordLabor,
   type VisitErrorCode,
 } from './service';
+import { actorOf, readJson } from '../../http';
 
 const VISIT_ERROR_STATUS: Record<VisitErrorCode, 400 | 404 | 409> = {
   visit_not_found: 404,
@@ -38,7 +39,6 @@ const VISIT_ERROR_STATUS: Record<VisitErrorCode, 400 | 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
 
 function onError(error: Error, c: { json: (body: object, status: 400 | 403 | 404 | 409) => Response }) {
   if (error instanceof VisitError) return c.json({ error: error.code }, VISIT_ERROR_STATUS[error.code]);
@@ -53,7 +53,6 @@ const idParam = (raw: string, error: VisitError | WorkOrderError) => {
   return id.data;
 };
 
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ providerId: auth.providerId, accountId: auth.account.id });
 const viewerFrom = (auth: { account: Parameters<typeof viewerOf>[0] }) => viewerOf(auth.account);
 
 /** 離線重送的冪等鍵（客戶端產生的 UUID）；不帶就是一般的新增。 */

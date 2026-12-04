@@ -16,6 +16,7 @@ import {
   scheduleDueDates,
   type MaintenanceErrorCode,
 } from './service';
+import { actorOf, readJson } from '../../http';
 
 const STATUS: Record<MaintenanceErrorCode, 400 | 404 | 409> = {
   template_not_found: 404,
@@ -27,11 +28,6 @@ const STATUS: Record<MaintenanceErrorCode, 400 | 404 | 409> = {
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
-const readJson = (c: { req: { json(): Promise<unknown> } }) => c.req.json().catch(() => null);
-const actorOf = (auth: { providerId: string; account: { id: string } }) => ({
-  providerId: auth.providerId,
-  accountId: auth.account.id,
-});
 
 const uuid = z.string().uuid();
 const text = z.string().trim().min(1);
