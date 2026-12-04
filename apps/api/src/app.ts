@@ -3,6 +3,7 @@ import type { Clock } from './clock';
 import type { Sql } from './db/client';
 import { accountRoutes } from './modules/accounts/routes';
 import { authRoutes } from './modules/auth/routes';
+import { customerRoutes, siteRoutes } from './modules/customers/routes';
 import { auditRoutes } from './modules/audit/routes';
 import { providerRoutes } from './modules/providers/routes';
 
@@ -23,6 +24,8 @@ export function createApp({ sql, clock, config }: AppDeps) {
   app.route('/api/providers', providerRoutes(authDeps));
   app.route('/api/accounts', accountRoutes(authDeps));
   app.route('/api/operation-log', auditRoutes(authDeps));
+  app.route('/api/customers', customerRoutes(authDeps));
+  app.route('/api/sites', siteRoutes(authDeps));
 
   return app;
 }
