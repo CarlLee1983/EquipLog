@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
 import type { AuthDeps } from '../auth/service';
 import { calendarDate } from '../../validation';
+import { schedulesOutsideContract } from '../maintenance/service';
 import {
   ContractError,
   changeContract,
@@ -22,6 +23,7 @@ const STATUS: Record<ContractErrorCode, 400 | 404 | 409> = {
   equipment_overlap: 409,
   invalid_period: 400,
   renewal_without_equipment: 409,
+  schedules_outside_contract: 409,
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
@@ -60,7 +62,11 @@ export function contractRoutes(deps: AuthDeps) {
 
   app.onError((error, c) => {
     if (error instanceof ContractError) {
-      const body = error.equipmentIds.length > 0 ? { error: error.code, equipmentIds: error.equipmentIds } : { error: error.code };
+      const body = {
+        error: error.code,
+        ...(error.equipmentIds.length > 0 && { equipmentIds: error.equipmentIds }),
+        ...(error.scheduleIds.length > 0 && { scheduleIds: error.scheduleIds }),
+      };
       return c.json(body, STATUS[error.code]);
     }
     throw error;
@@ -98,7 +104,7 @@ export function contractRoutes(deps: AuthDeps) {
   app.patch('/:id', ...ownerOnly, async (c) => {
     const body = patchBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
-    const contract = await changeContract(deps, actorOf(c.get('auth')), contractId(c.req.param('id')), withoutUndefined(body.data));
+    const contract = await changeContract(deps, actorOf(c.get('auth')), contractId(c.req.param('id')), withoutUndefined(body.data), schedulesOutsideContract);
     return c.json({ contract });
   });
 

@@ -164,6 +164,21 @@ export function createSchedule(deps: Deps, actor: Actor, input: NewSchedule): Pr
   });
 }
 
+/**
+ * 這份合約下、依合約目前內容（期間與設備清單）已不成立的排程識別碼：期間超出合約，或有設備不再被合約涵蓋整段排程期間。
+ * 合約修改（changeContract）在自己的交易內寫入後呼叫，有結果就整筆回復，所以事後縮短期間、移除設備都不會留下超出合約的排程。
+ */
+export async function schedulesOutsideContract(tx: Tx, contractId: string): Promise<string[]> {
+  const contract = await lockContractInTx(tx, contractId);
+  if (!contract) return [];
+  const broken: string[] = [];
+  for (const schedule of await listSchedules(tx, contractId)) {
+    const outside = schedule.startOn < contract.startOn || schedule.endOn > contract.endOn;
+    if (outside || (await uncoveredEquipmentInTx(tx, contractId, schedule.equipmentIds, schedule.startOn, schedule.endOn)).length > 0) broken.push(schedule.id);
+  }
+  return broken;
+}
+
 export function listProviderSchedules(deps: Deps, providerId: string, contractId?: string): Promise<ScheduleRow[]> {
   return withProvider(deps.sql, providerId, (tx) => listSchedules(tx, contractId));
 }

@@ -45,13 +45,16 @@ export type ContractErrorCode =
   | 'equipment_not_of_customer'
   | 'equipment_overlap'
   | 'invalid_period'
-  | 'renewal_without_equipment';
+  | 'renewal_without_equipment'
+  | 'schedules_outside_contract';
 
 export class ContractError extends Error {
   constructor(
     readonly code: ContractErrorCode,
     /** 造成錯誤的設備（找不到、不屬於該客戶、期間重疊）。 */
     readonly equipmentIds: string[] = [],
+    /** 修改後超出合約的保養排程（schedules_outside_contract）。 */
+    readonly scheduleIds: string[] = [],
   ) {
     super(code);
   }
@@ -178,8 +181,16 @@ export function getContract(deps: Deps, providerId: string, id: string): Promise
 /**
  * 修改期間、涵蓋開關與設備清單（客戶不能改，換客戶要另開合約）。清單是整份取代；
  * 已因換客戶而結束涵蓋的設備留在清單內時保留其結束日。沒有實際變更就不寫入也不留紀錄。
+ * 修改後若這份合約下有排程超出新的期間或設備清單，整筆回復並回 409 schedules_outside_contract（要先處理排程）；
+ * 排程屬於 maintenance 模組、它已經 import 本模組，所以檢查由呼叫端以 schedulesOutside 傳入。
  */
-export async function changeContract(deps: Deps, actor: Actor, id: string, patch: ContractPatch): Promise<ContractView> {
+export async function changeContract(
+  deps: Deps,
+  actor: Actor,
+  id: string,
+  patch: ContractPatch,
+  schedulesOutside: (tx: Tx, contractId: string) => Promise<string[]>,
+): Promise<ContractView> {
   try {
     return await withProvider(deps.sql, actor.providerId, async (tx) => {
       const current = await lockContract(tx, id);
@@ -201,6 +212,8 @@ export async function changeContract(deps: Deps, actor: Actor, id: string, patch
       await insertMembers(tx, id, added);
       await refreshCoverage(tx, id);
       await assertNoOverlap(tx, id);
+      const brokenSchedules = await schedulesOutside(tx, id);
+      if (brokenSchedules.length > 0) throw new ContractError('schedules_outside_contract', [], brokenSchedules);
       await recordOperation(tx, deps.clock, {
         providerId: actor.providerId,
         actorAccountId: actor.accountId,

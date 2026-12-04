@@ -318,6 +318,38 @@ describe('排程', () => {
   });
 });
 
+describe('合約事後修改不得留下超出合約的排程', () => {
+  const patchContract = (w: World, body: Record<string, unknown>) => w.owner.request('PATCH', `/api/contracts/${w.contract.id}`, body);
+  const contractOf = async (w: World) => (await json(await w.owner.get(`/api/contracts/${w.contract.id}`))).contract;
+
+  test('縮短期間到排程結束日之前、或移除排程內的設備：409 schedules_outside_contract 帶排程識別碼，合約維持原狀', async () => {
+    const w = await setup();
+    const tpl = await createTemplate(w.owner);
+    const schedule = await createSchedule(w, tpl.id, { equipmentIds: [w.equipment[0].id] });
+    const before = await contractOf(w);
+
+    for (const body of [{ endOn: '2026-06-30' }, { startOn: '2026-02-01' }, { equipmentIds: [w.equipment[1].id] }]) {
+      const res = await patchContract(w, body);
+      expect([res.status, await json(res)]).toEqual([409, { error: 'schedules_outside_contract', scheduleIds: [schedule.id] }]);
+    }
+
+    expect(await contractOf(w)).toEqual(before);
+    expect((await h.admin`SELECT 1 FROM operation_log WHERE action = 'contract.updated'`).length).toBe(0);
+  });
+
+  test('不影響排程的修改照常成功：延長期間、改涵蓋開關、移除排程沒用到的設備、加設備', async () => {
+    const w = await setup();
+    const tpl = await createTemplate(w.owner);
+    await createSchedule(w, tpl.id, { equipmentIds: [w.equipment[0].id], startOn: '2026-01-01', endOn: '2026-09-30' });
+
+    expect((await patchContract(w, { endOn: '2027-06-30', coversParts: true })).status).toBe(200);
+    expect((await patchContract(w, { equipmentIds: [w.equipment[0].id, w.equipment[2].id] })).status).toBe(200);
+    expect((await patchContract(w, { endOn: '2026-09-30' })).status).toBe(200);
+
+    expect(await contractOf(w)).toMatchObject({ endOn: '2026-09-30', coversParts: true });
+  });
+});
+
 describe('到期日', () => {
   test('固定日曆：起始日 1/31 每 1 個月，每個到期日都從起始日算，月底取月底', async () => {
     const w = await setup();
