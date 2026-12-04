@@ -395,6 +395,7 @@ describe('引用設備的資料表', () => {
       'contract_equipment',
       'equipment_locations',
       'maintenance_schedule_equipment',
+      'maintenance_tasks',
       'visit_inspections',
       'visit_labor',
       'visit_parts',

@@ -10,6 +10,7 @@ import { fetchAssignments, fetchDetail, fetchHistory, type HistoryEntry, type Te
 import { identity } from '../session';
 import EntryForms from './EntryForms.vue';
 import EquipmentPhoto from './EquipmentPhoto.vue';
+import MaintenanceTasksPanel from './MaintenanceTasksPanel.vue';
 import ResendPanel from './ResendPanel.vue';
 import ServiceSheetPanel from './ServiceSheetPanel.vue';
 
@@ -201,6 +202,8 @@ onMounted(async () => {
         <label>銘牌照片 <input type="file" accept="image/*" capture="environment" @change="nameplate = ($event.target as HTMLInputElement).files?.[0] ?? null" /></label>
         <button type="submit">新增設備</button>
       </form>
+
+      <MaintenanceTasksPanel v-if="detail.workOrder.kind === 'preventive'" :work-order-id="detail.workOrder.id" mode="tech" :equipment-label="equipmentLabel" />
 
       <ServiceSheetPanel :work-order-id="detail.workOrder.id" :status="detail.workOrder.status" @changed="refreshDetail" />
 

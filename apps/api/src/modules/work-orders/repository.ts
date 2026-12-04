@@ -40,6 +40,8 @@ export interface WorkOrderRow {
   cancelledAt: Date | null;
   cancelReason: string | null;
   hold: HoldDetails | null;
+  /** 巡檢異常另開的急修工單才有：產生它的定保工單。 */
+  sourceWorkOrderId: string | null;
   createdAt: Date;
 }
 
@@ -99,6 +101,7 @@ const toWorkOrder = (row: Record<string, any>): WorkOrderRow => ({
     row.hold_reason === null
       ? null
       : { reason: row.hold_reason, responsibleId: row.hold_responsible_id, followUpOn: row.hold_follow_up_text, note: row.hold_note },
+  sourceWorkOrderId: row.source_work_order_id,
   createdAt: row.created_at,
 });
 
@@ -142,6 +145,7 @@ export interface NewWorkOrder {
   calledAt: Date;
   scheduledStart: Date | null;
   scheduledEnd: Date | null;
+  sourceWorkOrderId?: string | null;
   createdAt: Date;
 }
 
@@ -152,13 +156,13 @@ export async function insertWorkOrder(tx: Tx, w: NewWorkOrder): Promise<WorkOrde
       customer_id, customer_brand_name, customer_tax_id, customer_invoice_title,
       reported_text, reporter_name, reporter_phone, reporter_role,
       site_contact_name, site_contact_phone, site_contact_role,
-      impact, called_at, scheduled_start, scheduled_end, created_at)
+      impact, called_at, scheduled_start, scheduled_end, source_work_order_id, created_at)
     VALUES (
       ${w.providerId}, ${w.kind}, ${w.status}, ${w.siteId}, ${w.site.name}, ${w.site.address}, ${w.site.phone},
       ${w.customer?.id ?? null}, ${w.customer?.brandName ?? null}, ${w.customer?.taxId ?? null}, ${w.customer?.invoiceTitle ?? null},
       ${w.reportedText}, ${w.reporter?.name ?? null}, ${w.reporter?.phone ?? null}, ${w.reporter?.role ?? null},
       ${w.siteContact?.name ?? null}, ${w.siteContact?.phone ?? null}, ${w.siteContact?.role ?? null},
-      ${w.impact}, ${w.calledAt}, ${w.scheduledStart}, ${w.scheduledEnd}, ${w.createdAt})
+      ${w.impact}, ${w.calledAt}, ${w.scheduledStart}, ${w.scheduledEnd}, ${w.sourceWorkOrderId ?? null}, ${w.createdAt})
     RETURNING ${columns(tx)}`;
   return toWorkOrder(row);
 }
@@ -167,7 +171,8 @@ export async function insertEquipmentLinks(tx: Tx, providerId: string, workOrder
   if (equipmentIds.length === 0) return;
   await tx`
     INSERT INTO work_order_equipment (provider_id, work_order_id, equipment_id)
-    SELECT ${providerId}, ${workOrderId}, unnest(${tx.array(equipmentIds, 'UUID')}::uuid[])`;
+    SELECT ${providerId}, ${workOrderId}, unnest(${tx.array(equipmentIds, 'UUID')}::uuid[])
+    ON CONFLICT DO NOTHING`;
 }
 
 /** 鎖住該列直到交易結束；RLS 之外的維保商讀不到，回 null。 */

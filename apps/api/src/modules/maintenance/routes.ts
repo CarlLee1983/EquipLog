@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
 import type { AuthDeps } from '../auth/service';
 import { calendarDate } from '../../validation';
+import { generateMaintenanceTasks } from './generation';
 import {
   MaintenanceError,
   createSchedule,
@@ -124,6 +125,9 @@ export function maintenanceRoutes(deps: AuthDeps) {
     const dates = await scheduleDueDates(deps, c.get('auth').providerId, idParam(c.req.param('id'), 'schedule_not_found'), query.data);
     return c.json({ dueDates: dates });
   });
+
+  // 手動觸發每日產生作業（只動自己的維保商）；定時執行走管理指令 generate-maintenance。結果可重跑，不會重複產生。
+  app.post('/generation', ...ownerOnly, async (c) => c.json({ generation: await generateMaintenanceTasks(deps, c.get('auth').providerId) }));
 
   return app;
 }

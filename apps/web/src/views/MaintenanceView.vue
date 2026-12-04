@@ -6,6 +6,8 @@ import { fetchEquipment, type Equipment } from '../equipment-api';
 import {
   createSchedule,
   fetchDueDates,
+  generateNow,
+  type GenerationSummary,
   fetchSchedules,
   fetchTemplates,
   saveTemplate,
@@ -33,6 +35,7 @@ const customers = ref<Customer[]>([]);
 const equipment = ref<Equipment[]>([]);
 const dueDates = reactive<Record<string, string[]>>({});
 const error = ref('');
+const generation = ref<GenerationSummary | null>(null);
 
 const isOwner = computed(() => identity.value?.account.roles.includes('owner') ?? false);
 
@@ -100,6 +103,10 @@ const save = () =>
     resetEditor();
   });
 
+const generate = () =>
+  run(async () => {
+    generation.value = await generateNow();
+  });
 const addSchedule = () => run(() => createSchedule({ ...scheduleDraft }));
 const showDueDates = (id: string) =>
   run(async () => {
@@ -115,6 +122,15 @@ onMounted(() => run(async () => undefined));
     <p v-if="error" role="alert">{{ error }}</p>
 
     <template v-if="isOwner">
+      <section>
+        <h2>每日定保產生</h2>
+        <p>系統每天為未來 14 天內到期的項目建立定保任務（定時作業見 DEVELOPMENT.md）；這裡可以立即執行一次，重跑不會重複產生。</p>
+        <button type="button" @click="generate">立即產生定保任務</button>
+        <p v-if="generation" role="status">
+          {{ generation.today }}～{{ generation.through }}：新增 {{ generation.tasksCreated }} 個任務、{{ generation.workOrders.length }} 張定保工單，
+          因設備已不在合約內略過 {{ generation.skippedUncovered }} 筆
+        </p>
+      </section>
       <section>
         <h2>{{ editor.id ? '修改範本（存檔會產生新版本）' : '新增範本' }}</h2>
         <form @submit.prevent="save">

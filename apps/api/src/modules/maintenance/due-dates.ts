@@ -15,6 +15,12 @@ export function addMonths(date: string, months: number): string {
   return `${pad(year, 4)}-${pad(month)}-${pad(Math.min(d, lastDay))}`;
 }
 
+/** 日期加上整數天（YYYY-MM-DD，不經時區）。 */
+export function addDays(date: string, days: number): string {
+  const { y, m, d } = parse(date);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
 /**
  * 固定日曆的到期日：起始日 + k × 週期（k 從 0 起，每個都從起始日算，不從上一個到期日累加），
  * 落在 [from, endOn]（皆含）內的全部日期。
@@ -30,6 +36,12 @@ export function dueDates(schedule: { startOn: string; endOn: string; intervalMon
 }
 
 const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/** 台北時間某一天的起點（含）與下一天的起點（不含）。 */
+export const taipeiDayWindow = (date: string): { start: Date; end: Date } => ({
+  start: new Date(`${date}T00:00:00+08:00`),
+  end: new Date(`${addDays(date, 1)}T00:00:00+08:00`),
+});
 
 /** 台北時間的今天（YYYY-MM-DD）；試點只服務台灣的維保商。 */
 export const todayInTaipei = (now: Date): string => new Date(now.getTime() + TAIPEI_OFFSET_MS).toISOString().slice(0, 10);
