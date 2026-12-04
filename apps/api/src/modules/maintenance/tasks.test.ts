@@ -533,13 +533,15 @@ describe('從異常另開急修工單', () => {
     const w = await setup();
     const { task } = await abnormalTask(w);
 
-    const runs = await Promise.all([open(w.counter, task.id, { reportedText: '壓縮機溫度偏高，請盡快' }), open(w.counter, task.id, { reportedText: '重複' })]);
+    const texts = ['壓縮機溫度偏高，請盡快', '重複'];
+    const runs = await Promise.all(texts.map((reportedText) => open(w.counter, task.id, { reportedText })));
 
     expect(runs.map((r) => r.status).sort()).toEqual([201, 409]);
-    const winner = await json(runs.find((r) => r.status === 201)!);
-    const loser = await json(runs.find((r) => r.status === 409)!);
+    const winnerIndex = runs.findIndex((r) => r.status === 201);
+    const winner = await json(runs[winnerIndex]!);
+    const loser = await json(runs[1 - winnerIndex]!);
     expect(loser).toEqual({ error: 'follow_up_exists', workOrderId: winner.workOrder.id });
-    expect(winner.workOrder.reportedText).toBe('壓縮機溫度偏高，請盡快');
+    expect(winner.workOrder.reportedText).toBe(texts[winnerIndex]!);
     const emergencies = (await workOrdersOf(w)).filter((o) => o.kind === 'emergency');
     expect(emergencies).toHaveLength(1);
   });
