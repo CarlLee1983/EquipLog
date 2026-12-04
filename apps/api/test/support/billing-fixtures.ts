@@ -1,7 +1,7 @@
 import { extractText, getDocumentProxy } from 'unpdf';
 import type { Harness, TestClient } from './harness';
 import { createEquipment, createSite, createWorkOrder, created } from './intake-fixtures';
-import { recordLabor, recordPart, seedVisitScenario, startVisit } from './visit-fixtures';
+import { recordInspection, recordLabor, recordPart, seedVisitScenario, startVisit } from './visit-fixtures';
 
 /** 計費明細與月結測試共用：visit scenario 加上對帳人員。 */
 export async function seedBilling(h: Harness) {
@@ -81,6 +81,8 @@ export interface JobVisit {
   /** YYYY-MM-DD（台北日期）。 */
   day: string;
   parts?: [name: string, quantity: number][];
+  /** 檢查的觀察內容（記在工單的設備上）。 */
+  inspections?: string[];
   laborHours?: number;
 }
 
@@ -106,6 +108,7 @@ export async function runJob(h: Harness, s: BillingWorld, job: Job): Promise<{ w
   for (const v of job.visits) {
     const visit = await startVisit(s.lead, workOrder.id, `${v.day}T10:00:00+08:00`, `${v.day}T11:00:00+08:00`);
     for (const [name, quantity] of v.parts ?? []) await recordPart(s.lead, visit.id, place.equipmentId, name, quantity);
+    for (const observation of v.inspections ?? []) await recordInspection(s.lead, visit.id, place.equipmentId, observation);
     if (v.laborHours !== undefined) await recordLabor(s.lead, visit.id, place.equipmentId, s.technicianAccount.id, v.laborHours);
   }
   if (job.sign ?? true) await freezeAndSign(s.lead, workOrder.id);

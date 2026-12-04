@@ -210,6 +210,28 @@ export async function updatePartQuantity(tx: Tx, partId: string, quantity: numbe
   return toPart(row);
 }
 
+export async function findInspection(tx: Tx, visitId: string, inspectionId: string): Promise<InspectionRow | null> {
+  const rows = await tx`SELECT * FROM visit_inspections WHERE id = ${inspectionId} AND visit_id = ${visitId}`;
+  return (await withPhotos(tx, rows))[0] ?? null;
+}
+
+/** 更正檢查：觀察內容覆寫；photoFileIds 給了就整組取代（依給的順序），null 保留原照片。 */
+export async function updateInspection(
+  tx: Tx,
+  providerId: string,
+  id: string,
+  fields: { observation: string; photoFileIds: string[] | null },
+): Promise<InspectionRow> {
+  const rows = await tx`UPDATE visit_inspections SET observation = ${fields.observation} WHERE id = ${id} RETURNING *`;
+  if (fields.photoFileIds !== null) {
+    await tx`DELETE FROM visit_inspection_photos WHERE inspection_id = ${id}`;
+    for (const [position, fileId] of fields.photoFileIds.entries()) {
+      await tx`INSERT INTO visit_inspection_photos (provider_id, inspection_id, file_id, position) VALUES (${providerId}, ${id}, ${fileId}, ${position})`;
+    }
+  }
+  return (await withPhotos(tx, rows))[0]!;
+}
+
 export async function findInspectionByRequest(tx: Tx, accountId: string, clientRequestId: string): Promise<InspectionRow | null> {
   const rows = await tx`SELECT * FROM visit_inspections WHERE created_by = ${accountId} AND client_request_id = ${clientRequestId}`;
   return (await withPhotos(tx, rows))[0] ?? null;
@@ -219,6 +241,19 @@ export async function findPartByRequest(tx: Tx, accountId: string, clientRequest
   const [row] = await tx`
     SELECT *, quantity::float8 AS quantity FROM visit_parts WHERE created_by = ${accountId} AND client_request_id = ${clientRequestId}`;
   return row ? toPart(row) : null;
+}
+
+export async function findLabor(tx: Tx, visitId: string, equipmentId: string, accountId: string): Promise<LaborRow | null> {
+  const [row] = await tx`
+    SELECT *, hours::float8 AS hours FROM visit_labor WHERE visit_id = ${visitId} AND equipment_id = ${equipmentId} AND account_id = ${accountId}`;
+  return row ? toLabor(row) : null;
+}
+
+export async function updateLaborHours(tx: Tx, visitId: string, equipmentId: string, accountId: string, hours: number): Promise<LaborRow> {
+  const [row] = await tx`
+    UPDATE visit_labor SET hours = ${hours} WHERE visit_id = ${visitId} AND equipment_id = ${equipmentId} AND account_id = ${accountId}
+    RETURNING *, hours::float8 AS hours`;
+  return toLabor(row);
 }
 
 /** 同一位技師對同一台設備重記就覆寫工時。 */

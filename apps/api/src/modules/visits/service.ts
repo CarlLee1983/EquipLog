@@ -21,7 +21,9 @@ import { resumeOnVisit } from '../work-orders/lifecycle';
 import { technicianViews, toViews, type VisitTechnician, type VisitView } from './content';
 import {
   crewOf,
+  findInspection,
   findInspectionByRequest,
+  findLabor,
   findPart,
   findPartByRequest,
   findVisit,
@@ -34,6 +36,8 @@ import {
   laborOfEquipment,
   listVisitsOfWorkOrder,
   partsOfEquipment,
+  updateInspection,
+  updateLaborHours,
   updatePartQuantity,
   updatePeriod,
   upsertLabor,
@@ -51,6 +55,8 @@ export type VisitErrorCode =
   | 'equipment_not_at_site'
   | 'photo_not_found'
   | 'part_not_found'
+  | 'inspection_not_found'
+  | 'labor_not_found'
   | 'invalid_period'
   | 'invalid_crew'
   | 'labor_not_in_crew'
@@ -265,6 +271,44 @@ export function correctPartQuantity(deps: Deps, actor: Actor, visitId: string, p
   });
 }
 
+/**
+ * 櫃檯（含負責人）更正檢查內容，規則同 correctPartQuantity：完工或取消後、月結單確認前可以，之後回 billing_locked。
+ * photoFileIds 給了就整組取代，不給保留原照片；內容與原來相同不寫入也不留紀錄。
+ */
+export function correctInspection(
+  deps: Deps,
+  actor: Actor,
+  visitId: string,
+  inspectionId: string,
+  fields: { observation: string; photoFileIds: string[] | null },
+): Promise<InspectionRow> {
+  const photoFileIds = fields.photoFileIds && unique(fields.photoFileIds);
+  return withProvider(deps.sql, actor.providerId, async (tx) => {
+    const visit = await loadVisit(tx, visitId);
+    const workOrder = await lockCorrectableWorkOrder(tx, visit.workOrderId);
+    const inspection = await findInspection(tx, visitId, inspectionId);
+    if (!inspection) throw new VisitError('inspection_not_found');
+    for (const fileId of photoFileIds ?? []) {
+      if (!(await findFile(tx, fileId))) throw new VisitError('photo_not_found');
+    }
+    const after = { observation: fields.observation, photoFileIds: photoFileIds ?? inspection.photoFileIds };
+    const before = { observation: inspection.observation, photoFileIds: inspection.photoFileIds };
+    if (JSON.stringify(before) === JSON.stringify(after)) return inspection;
+    const updated = await updateInspection(tx, actor.providerId, inspectionId, { observation: fields.observation, photoFileIds });
+    await recordOperation(tx, deps.clock, {
+      providerId: actor.providerId,
+      actorAccountId: actor.accountId,
+      action: 'visit_inspection.corrected',
+      targetType: 'visit_inspection',
+      targetId: inspectionId,
+      before: { workOrderId: workOrder.id, equipmentId: inspection.equipmentId, ...before },
+      after: { workOrderId: workOrder.id, equipmentId: inspection.equipmentId, ...after },
+    });
+    await refreshAfterEdit(tx, deps.clock, actor, workOrder);
+    return updated;
+  });
+}
+
 export interface LaborInput {
   equipmentId: string;
   /** 工時算在哪位技師身上，須是這次到場的主責或協助。 */
@@ -284,6 +328,34 @@ export function recordLabor(deps: Deps, actor: Actor, visitId: string, input: La
     const labor = await upsertLabor(tx, { providerId: actor.providerId, visitId, ...input, createdBy: actor.accountId, createdAt: deps.clock.now() });
     await refreshAfterEdit(tx, deps.clock, actor, workOrder);
     return labor;
+  });
+}
+
+/**
+ * 櫃檯（含負責人）更正某位技師在某台設備上已記的工時，規則同 correctPartQuantity（完工後、月結確認前）。
+ * 沒有記過的工時不能憑空新增（回 labor_not_found）；工時沒變就不寫入也不留紀錄。
+ * 操作紀錄以到場為目標（工時的主鍵是到場＋設備＋人員，不是單一 id），前後值帶設備與人員。
+ */
+export function correctLabor(deps: Deps, actor: Actor, visitId: string, input: LaborInput): Promise<LaborRow> {
+  return withProvider(deps.sql, actor.providerId, async (tx) => {
+    const visit = await loadVisit(tx, visitId);
+    const workOrder = await lockCorrectableWorkOrder(tx, visit.workOrderId);
+    const labor = await findLabor(tx, visitId, input.equipmentId, input.accountId);
+    if (!labor) throw new VisitError('labor_not_found');
+    if (labor.hours === input.hours) return labor;
+    const updated = await updateLaborHours(tx, visitId, input.equipmentId, input.accountId, input.hours);
+    const identity = { workOrderId: workOrder.id, equipmentId: input.equipmentId, accountId: input.accountId };
+    await recordOperation(tx, deps.clock, {
+      providerId: actor.providerId,
+      actorAccountId: actor.accountId,
+      action: 'visit_labor.corrected',
+      targetType: 'visit_labor',
+      targetId: visitId,
+      before: { ...identity, hours: labor.hours },
+      after: { ...identity, hours: input.hours },
+    });
+    await refreshAfterEdit(tx, deps.clock, actor, workOrder);
+    return updated;
   });
 }
 

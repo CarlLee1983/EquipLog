@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
-import { createHarness, type Harness } from '../../../test/support/harness';
+import { createHarness, type Harness, type TestClient } from '../../../test/support/harness';
 import {
   allLines,
   authorize,
@@ -136,6 +136,92 @@ describe('完工後、月結確認前的修正', () => {
     expect([missing.status, await json(missing)]).toEqual([404, { error: 'part_not_found' }]);
     expect((await s.ownerClient.request('PATCH', path, { quantity: 2 })).status).toBe(200);
     expect(await operationLog(s, 'visit_part.')).toHaveLength(1);
+  });
+});
+
+describe('完工後、月結確認前的工時與檢查更正', () => {
+  // 工資報價 4 小時（讓更正不超出授權）、實際 2 小時；檢查記了「壓縮機異音」。
+  const laborJob = (s: BillingWorld) =>
+    runJob(h, s, {
+      quoteLines: [laborLine(600, 4)],
+      authorize: [0],
+      visits: [{ day: '2026-01-05', inspections: ['壓縮機異音'], laborHours: 2 }],
+      completeAt: '2026-01-20T10:00:00+08:00',
+    });
+
+  const visitOf = async (s: BillingWorld, workOrderId: string) => (await json(await s.counter.get(`/api/work-orders/${workOrderId}/visits`))).visits[0];
+  const correctLabor = (s: BillingWorld, visitId: string, body: unknown) => s.counter.request('PATCH', `/api/visits/${visitId}/labor`, body);
+  const correctInspection = (client: TestClient, visitId: string, inspectionId: string, body: unknown) =>
+    client.request('PATCH', `/api/visits/${visitId}/inspections/${inspectionId}`, body);
+
+  test('更正工時：新版未簽收版本，重新簽收後計費明細以新工時覆蓋；操作紀錄留前後值', async () => {
+    const s = await seedBilling(h);
+    const { workOrder } = await laborJob(s);
+    const visit = await visitOf(s, workOrder.id);
+    expect((await detailsOf(s, workOrder.id)).map((d) => [d.sourceKind, d.quantity, d.receivable])).toEqual([['labor', 2, 1200]]);
+
+    const res = await correctLabor(s, visit.id, { equipmentId: visit.labor[0].equipmentId, accountId: visit.labor[0].accountId, hours: 3 });
+
+    expect(res.status).toBe(200);
+    expect((await json(res)).labor).toMatchObject({ visitId: visit.id, equipmentId: visit.labor[0].equipmentId, accountId: visit.labor[0].accountId, hours: 3 });
+    expect((await sheetsOf(s, workOrder.id)).map((x) => [x.versionNo, x.signed !== null])).toEqual([[1, true], [2, false]]);
+    expect((await detailsOf(s, workOrder.id)).map((d) => d.quantity)).toEqual([2]);
+    await freezeAndSign(s.lead, workOrder.id);
+    expect((await detailsOf(s, workOrder.id)).map((d) => [d.quantity, d.receivable, d.sheetVersionNo])).toEqual([[3, 1800, 2]]);
+    expect((await operationLog(s, 'visit_labor.')).map((e) => [e.action, e.targetId, e.before.hours, e.after.hours, e.after.accountId])).toEqual([
+      ['visit_labor.corrected', visit.id, 2, 3, visit.labor[0].accountId],
+    ]);
+    expect((await correctLabor(s, visit.id, { equipmentId: visit.labor[0].equipmentId, accountId: visit.labor[0].accountId, hours: 3 })).status).toBe(200);
+    expect(await operationLog(s, 'visit_labor.')).toHaveLength(1);
+  });
+
+  test('更正檢查內容與照片：新版內容跟著變，操作紀錄留前後的觀察文字與照片', async () => {
+    const s = await seedBilling(h);
+    const { workOrder } = await laborJob(s);
+    const visit = await visitOf(s, workOrder.id);
+    const inspection = visit.inspections[0];
+
+    const res = await correctInspection(s.counter, visit.id, inspection.id, { observation: '壓縮機異音，已更換風扇馬達', photoFileIds: [] });
+
+    expect(res.status).toBe(200);
+    expect((await json(res)).inspection).toMatchObject({ id: inspection.id, observation: '壓縮機異音，已更換風扇馬達', photoFileIds: [] });
+    const sheets = await sheetsOf(s, workOrder.id);
+    expect(sheets.map((x) => [x.versionNo, x.signed !== null])).toEqual([[1, true], [2, false]]);
+    expect(sheets[1].snapshot.visits[0].inspections.map((i: any) => i.observation)).toEqual(['壓縮機異音，已更換風扇馬達']);
+    expect(sheets[0].snapshot.visits[0].inspections.map((i: any) => i.observation)).toEqual(['壓縮機異音']);
+    expect((await operationLog(s, 'visit_inspection.')).map((e) => [e.action, e.targetId, e.before.observation, e.after.observation])).toEqual([
+      ['visit_inspection.corrected', inspection.id, '壓縮機異音', '壓縮機異音，已更換風扇馬達'],
+    ]);
+  });
+
+  test('權限與錯誤：櫃檯與負責人可更正；技師、對帳人員 403、未登入 401；找不到 404、欄位不合法 400；月結確認後 billing_locked', async () => {
+    const s = await seedBilling(h);
+    const { workOrder } = await laborJob(s);
+    const visit = await visitOf(s, workOrder.id);
+    const labor = { equipmentId: visit.labor[0].equipmentId, accountId: visit.labor[0].accountId };
+    const inspectionPath = `/api/visits/${visit.id}/inspections/${visit.inspections[0].id}`;
+
+    for (const client of [s.lead, s.reconciler]) {
+      expect((await client.request('PATCH', `/api/visits/${visit.id}/labor`, { ...labor, hours: 3 })).status).toBe(403);
+      expect((await client.request('PATCH', inspectionPath, { observation: '改' })).status).toBe(403);
+    }
+    expect((await h.anonymous().request('PATCH', inspectionPath, { observation: '改' })).status).toBe(401);
+    for (const hours of [0, 25, 1.3, 'x']) expect((await correctLabor(s, visit.id, { ...labor, hours })).status).toBe(400);
+    expect((await correctInspection(s.counter, visit.id, visit.inspections[0].id, { observation: '  ' })).status).toBe(400);
+    const noLabor = await correctLabor(s, visit.id, { equipmentId: labor.equipmentId, accountId: crypto.randomUUID(), hours: 1 });
+    expect([noLabor.status, await json(noLabor)]).toEqual([404, { error: 'labor_not_found' }]);
+    const noInspection = await correctInspection(s.counter, visit.id, crypto.randomUUID(), { observation: '改' });
+    expect([noInspection.status, await json(noInspection)]).toEqual([404, { error: 'inspection_not_found' }]);
+    const missingPhoto = await correctInspection(s.counter, visit.id, visit.inspections[0].id, { observation: '改', photoFileIds: [crypto.randomUUID()] });
+    expect([missingPhoto.status, await json(missingPhoto)]).toEqual([404, { error: 'photo_not_found' }]);
+    expect((await correctInspection(s.ownerClient, visit.id, visit.inspections[0].id, { observation: '負責人改' })).status).toBe(200);
+
+    await confirmJanuary(s);
+    for (const res of [await correctLabor(s, visit.id, { ...labor, hours: 3 }), await correctInspection(s.counter, visit.id, visit.inspections[0].id, { observation: '確認後再改' })]) {
+      expect([res.status, await json(res)]).toEqual([409, { error: 'billing_locked' }]);
+    }
+    expect(await operationLog(s, 'visit_labor.')).toEqual([]);
+    expect((await operationLog(s, 'visit_inspection.')).map((e) => e.after.observation)).toEqual(['負責人改']);
   });
 });
 

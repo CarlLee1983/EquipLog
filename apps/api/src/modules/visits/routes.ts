@@ -11,6 +11,8 @@ import {
   addInspection,
   addPart,
   changePeriod,
+  correctInspection,
+  correctLabor,
   correctPartQuantity,
   createVisit,
   equipmentHistory,
@@ -27,6 +29,8 @@ const VISIT_ERROR_STATUS: Record<VisitErrorCode, 400 | 404 | 409> = {
   equipment_not_at_site: 400,
   photo_not_found: 404,
   part_not_found: 404,
+  inspection_not_found: 404,
+  labor_not_found: 404,
   invalid_period: 400,
   invalid_crew: 400,
   labor_not_in_crew: 400,
@@ -71,6 +75,7 @@ const periodBody = z
 
 const inspectionBody = z.object({ equipmentId: uuid, observation: required, photoFileIds: z.array(uuid).default([]), clientRequestId });
 const partBody = z.object({ equipmentId: uuid, name: required, quantity: z.number().positive().max(999999.99), unit: optionalText, clientRequestId });
+const inspectionCorrectionBody = z.object({ observation: required, photoFileIds: z.array(uuid).optional() });
 const partQuantityBody = z.object({ quantity: partBody.shape.quantity });
 // 工時以 0.5 小時為單位（規格「計費規則」）。
 const laborBody = z.object({ equipmentId: uuid, accountId: uuid, hours: z.number().positive().max(24).multipleOf(0.5) });
@@ -128,7 +133,7 @@ export function visitRoutes(deps: AuthDeps) {
     return c.json({ part: record }, created ? 201 : 200);
   });
 
-  // 完工後（月結確認前）的用料更正：櫃檯與負責人，不是技師。
+  // 完工後（月結確認前）的用料、檢查、工時更正：櫃檯與負責人，不是技師。
   app.patch('/:id/parts/:partId', requireAuth(deps), requireRole('counter'), async (c) => {
     const body = partQuantityBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
@@ -140,6 +145,25 @@ export function visitRoutes(deps: AuthDeps) {
       body.data.quantity,
     );
     return c.json({ part });
+  });
+
+  app.patch('/:id/inspections/:inspectionId', requireAuth(deps), requireRole('counter'), async (c) => {
+    const body = inspectionCorrectionBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    const inspection = await correctInspection(
+      deps,
+      actorOf(c.get('auth')),
+      visitId(c.req.param('id')),
+      idParam(c.req.param('inspectionId'), new VisitError('inspection_not_found')),
+      { observation: body.data.observation, photoFileIds: body.data.photoFileIds ?? null },
+    );
+    return c.json({ inspection });
+  });
+
+  app.patch('/:id/labor', requireAuth(deps), requireRole('counter'), async (c) => {
+    const body = laborBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({ labor: await correctLabor(deps, actorOf(c.get('auth')), visitId(c.req.param('id')), body.data) });
   });
 
   app.put('/:id/labor', ...technicianOnly, async (c) => {
