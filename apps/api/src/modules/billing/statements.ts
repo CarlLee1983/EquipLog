@@ -5,7 +5,7 @@ import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
 import { findCustomerIn, findSiteIn } from '../customers/service';
 import { findFile, readFileBytes, storeGeneratedFile } from '../files/service';
-import { lockWorkOrder } from '../work-orders/service';
+import { lockWorkOrder, markBillingLocked } from '../work-orders/service';
 import {
   ADJUSTMENT_KIND,
   adjustmentsOfStatement,
@@ -308,6 +308,7 @@ export function confirmStatement(deps: StorageDeps, actor: Actor, id: string, co
     const file = await storeGeneratedFile(tx, deps, actor.providerId, { id: crypto.randomUUID(), contentType: 'application/pdf', bytes: pdf });
     await markConfirmed(tx, id, { at: confirmedAt, by: actor.accountId, pdfFileId: file.id });
     await markDetails(tx, id, 'unbilled', 'billed');
+    await markBillingLocked(tx, [...new Set((await detailsOfStatement(tx, id)).map((d) => d.workOrderId))]);
     await markAdjustments(tx, id, 'unbilled', 'billed');
     await recordOperation(tx, deps.clock, {
       providerId: actor.providerId,

@@ -5,7 +5,6 @@ import { listProviderTechnicians } from '../accounts/service';
 import { recordOperation } from '../audit/service';
 import { hasAnyRole, type Role } from '../auth/roles';
 import type { AuthDeps } from '../auth/service';
-import { hasLockedDetails } from '../billing/repository';
 import { CustomerError, findCustomerIn, findSiteIn, getCustomer, getSite, type CustomerView, type SiteView } from '../customers/service';
 import { listProviderEquipment } from '../equipment/service';
 import { todayInTaipei } from '../maintenance/due-dates';
@@ -39,8 +38,8 @@ import {
 } from './repository';
 import { CLOSED_STATUSES, type WorkOrderKind, type WorkOrderStatus } from './status';
 
-export { findWorkOrder, getReworkWindowDays, insertEquipmentLinks as linkWorkOrderEquipment, lockWorkOrder, reassignEquipment as reassignWorkOrderEquipment } from './repository';
-export type { PersonSnapshot, WorkOrderSummary } from './repository';
+export { findWorkOrder, getReworkWindowDays, markBillingLocked, insertEquipmentLinks as linkWorkOrderEquipment, lockWorkOrder, reassignEquipment as reassignWorkOrderEquipment } from './repository';
+export type { PersonSnapshot, WorkOrderRow, WorkOrderSummary } from './repository';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -421,7 +420,7 @@ export async function lockCorrectableWorkOrder(tx: Tx, id: string, assignedTo?: 
   const current = await lockWorkOrder(tx, id);
   if (!current) throw new WorkOrderError('work_order_not_found');
   if (assignedTo !== undefined && !(await isAssigned(tx, assignedTo, id))) throw new WorkOrderError('not_assigned');
-  if (!isOpen(current.status) && (await hasLockedDetails(tx, id))) throw new WorkOrderError('billing_locked');
+  if (!isOpen(current.status) && current.billingLocked) throw new WorkOrderError('billing_locked');
   return current;
 }
 

@@ -6,8 +6,7 @@ import type { AuthDeps } from '../auth/service';
 import { regenerateBillingDetails } from '../billing/details';
 import { findFile, readFileBytes, storeGeneratedFile } from '../files/service';
 import { CLOSED_STATUSES } from '../work-orders/status';
-import type { WorkOrderRow } from '../work-orders/repository';
-import { lockCorrectableWorkOrder, lockWorkOrderForSheet, readableWorkOrder, type Viewer } from '../work-orders/service';
+import { lockCorrectableWorkOrder, lockWorkOrderForSheet, readableWorkOrder, type Viewer, type WorkOrderRow } from '../work-orders/service';
 import type { ObjectStorage } from '../../storage/object-storage';
 import { renderServiceSheetPdf } from './pdf';
 import {

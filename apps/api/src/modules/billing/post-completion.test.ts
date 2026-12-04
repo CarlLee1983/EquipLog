@@ -297,6 +297,7 @@ describe('月結確認後：原明細與月結單不可修改', () => {
     expect(detailsBefore.map((d) => d.status)).toEqual(['billed']);
     expect(await sheetsOf(s, workOrder.id)).toHaveLength(1);
     expect(await operationLog(s, 'visit_part.')).toEqual([]);
+    expect((await h.admin`SELECT billing_locked FROM work_orders WHERE id = ${workOrder.id}`)[0]!.billing_locked).toBe(true);
     const view = (await json(await s.reconciler.get(`/api/billing/statements/${confirmed.id}`))).statement;
     expect(view).toMatchObject({ status: 'confirmed', totalReceivable: 1800 });
     expect((await s.reconciler.post('/api/billing/statements/draft', { customerId: s.customer.id, month: '2026-01' })).status).toBe(409);

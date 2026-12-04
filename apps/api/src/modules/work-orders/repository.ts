@@ -42,6 +42,8 @@ export interface WorkOrderRow {
   hold: HoldDetails | null;
   /** 巡檢異常另開的急修工單才有：產生它的定保工單。 */
   sourceWorkOrderId: string | null;
+  /** 這張工單已有計費明細列入月結單：之後的修正只能用調整明細（billing 在月結單確認時寫入）。 */
+  billingLocked: boolean;
   createdAt: Date;
 }
 
@@ -102,6 +104,7 @@ const toWorkOrder = (row: Record<string, any>): WorkOrderRow => ({
       ? null
       : { reason: row.hold_reason, responsibleId: row.hold_responsible_id, followUpOn: row.hold_follow_up_text, note: row.hold_note },
   sourceWorkOrderId: row.source_work_order_id,
+  billingLocked: row.billing_locked,
   createdAt: row.created_at,
 });
 
@@ -179,6 +182,11 @@ export async function insertEquipmentLinks(tx: Tx, providerId: string, workOrder
 export async function lockWorkOrder(tx: Tx, id: string): Promise<WorkOrderRow | null> {
   const [row] = await tx`SELECT ${columns(tx)} FROM work_orders WHERE id = ${id} FOR UPDATE`;
   return row ? toWorkOrder(row) : null;
+}
+
+/** 月結單確認時，在已鎖住工單的交易內把這些工單標為「計費明細已列月結」。 */
+export async function markBillingLocked(tx: Tx, workOrderIds: string[]): Promise<void> {
+  await tx`UPDATE work_orders SET billing_locked = true WHERE id = ANY(${tx.array(workOrderIds, 'UUID')}::uuid[])`;
 }
 
 export async function findWorkOrder(tx: Tx, id: string): Promise<WorkOrderRow | null> {

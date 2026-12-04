@@ -4,8 +4,7 @@ import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
 import type { Role } from '../auth/roles';
 import { loadVisitViews } from '../visits/content';
-import { WorkOrderError, findWorkOrder, lockWorkOrder, lockWorkOrderForSheet, viewerOf } from '../work-orders/service';
-import type { WorkOrderRow } from '../work-orders/repository';
+import { WorkOrderError, findWorkOrder, lockWorkOrder, lockWorkOrderForSheet, viewerOf, type WorkOrderRow } from '../work-orders/service';
 import { CLOSED_STATUSES } from '../work-orders/status';
 import { applyReworkWaiver, detailsOfWorkOrder, hasLockedDetails, type DetailRow } from './repository';
 import {

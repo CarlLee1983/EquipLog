@@ -16,7 +16,7 @@ import {
   type WorkOrderErrorCode,
 } from './service';
 import { WORK_ORDER_KINDS, HOLD_REASONS } from './status';
-import { cancelWorkOrder, completeWorkOrder, holdWorkOrder, listHeldWorkOrders, resumeWorkOrder, type LifecycleActor } from './lifecycle';
+import { cancelWorkOrder, completeWorkOrder, holdWorkOrder, listHeldWorkOrders, resumeWorkOrder, type AfterClose, type LifecycleActor } from './lifecycle';
 
 export const WORK_ORDER_ERROR_STATUS: Record<WorkOrderErrorCode, 400 | 403 | 404 | 409> = {
   site_not_found: 404,
@@ -87,7 +87,7 @@ const lifecycleActorOf = (auth: { providerId: string; account: { id: string; rol
   canManage: hasAnyRole(auth.account.roles, ['counter']),
 });
 
-export function workOrderRoutes(deps: AuthDeps) {
+export function workOrderRoutes(deps: AuthDeps, afterClose: AfterClose) {
   const app = new Hono<AuthEnv>();
   const counterOnly = [requireAuth(deps), requireRole('counter')] as const;
   const workOrderId = (raw: string) => {
@@ -165,14 +165,14 @@ export function workOrderRoutes(deps: AuthDeps) {
     const body = completeBody.safeParse((await readJson(c)) ?? {});
     if (!body.success) return c.json(invalidRequest, 400);
     return c.json({
-      workOrder: await completeWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data.unsignedReason),
+      workOrder: await completeWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data.unsignedReason, afterClose),
     });
   });
 
   app.post('/:id/cancel', ...counterOnly, async (c) => {
     const body = cancelBody.safeParse(await readJson(c));
     if (!body.success) return c.json(invalidRequest, 400);
-    return c.json({ workOrder: await cancelWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data.reason) });
+    return c.json({ workOrder: await cancelWorkOrder(deps, lifecycleActorOf(c.get('auth')), workOrderId(c.req.param('id')), body.data.reason, afterClose) });
   });
 
   app.post('/:id/calls', ...counterOnly, async (c) => {

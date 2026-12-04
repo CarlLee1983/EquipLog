@@ -5,7 +5,7 @@ import type { AuthDeps } from '../auth/service';
 import { coverageOn } from '../contracts/service';
 import { todayInTaipei } from '../maintenance/due-dates';
 import type { SheetRow } from '../service-sheets/service';
-import type { WorkOrderRow } from '../work-orders/repository';
+import type { WorkOrderRow } from '../work-orders/service';
 import { addDays } from './period';
 import { findReworkCase, isWaived, waiverOf } from './rework-repository';
 import { deleteUnbilledExcept, detailsOfWorkOrder, hasLockedDetails, upsertDetail, type DetailRow } from './repository';

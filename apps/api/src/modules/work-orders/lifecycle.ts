@@ -4,8 +4,7 @@ import { withProvider } from '../../db/tenant';
 import { listAccountsIn } from '../accounts/service';
 import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
-import { regenerateBillingDetails } from '../billing/details';
-import { isLatestSheetSigned, lastBillableSheet } from '../service-sheets/service';
+import { isLatestSheetSigned } from '../service-sheets/service';
 import {
   clearHold,
   isAssigned,
@@ -95,10 +94,15 @@ export async function resumeOnVisit(tx: Tx, clock: Clock, actor: Pick<LifecycleA
   if (current.status === 'on_hold') await resume(tx, clock, actor, current);
 }
 
-/** 完工或取消後在同一個交易內從最後簽收的服務單版本產生計費明細（規格「計費規則」），回傳結束後的工單。 */
-async function closeWithBilling(tx: Tx, clock: Clock, providerId: string, id: string): Promise<WorkOrderView> {
+/**
+ * 工單完工或取消後、在同一個交易內要做的後續（例如產生計費明細：規格「計費規則」）。
+ * 由 app.ts 組裝進路由，讓 work-orders 不必認識 billing（billing 依賴 work-orders，不能反過來）。
+ */
+export type AfterClose = (tx: Tx, providerId: string, closed: WorkOrderView) => Promise<void>;
+
+async function close(tx: Tx, providerId: string, id: string, afterClose: AfterClose): Promise<WorkOrderView> {
   const closed = await viewOf(tx, id);
-  await regenerateBillingDetails(tx, clock, providerId, closed, await lastBillableSheet(tx, id));
+  await afterClose(tx, providerId, closed);
   return closed;
 }
 
@@ -106,7 +110,13 @@ async function closeWithBilling(tx: Tx, clock: Clock, providerId: string, id: st
  * 完工：處理中的工單，且最後一版服務單已簽收；沒簽收就必須記錄未簽收理由（規格「工單狀態」）。
  * 檢查、用料、工時都由資料庫保證指定了設備（t020_01 的 equipment_id NOT NULL），所以這裡不必再檢。
  */
-export function completeWorkOrder(deps: Deps, actor: LifecycleActor, id: string, unsignedReason: string | null): Promise<WorkOrderView> {
+export function completeWorkOrder(
+  deps: Deps,
+  actor: LifecycleActor,
+  id: string,
+  unsignedReason: string | null,
+  afterClose: AfterClose,
+): Promise<WorkOrderView> {
   return withProvider(deps.sql, actor.providerId, async (tx) => {
     const current = await lockForTransition(tx, actor, id);
     if (current.status !== 'in_progress') throw new WorkOrderError('invalid_transition');
@@ -123,12 +133,12 @@ export function completeWorkOrder(deps: Deps, actor: LifecycleActor, id: string,
       before: { status: current.status },
       after: { status: 'completed', unsignedReason: reason },
     });
-    return closeWithBilling(tx, deps.clock, actor.providerId, id);
+    return close(tx, actor.providerId, id, afterClose);
   });
 }
 
 /** 取消：任何未結狀態都可以（到場之後也行），必須記原因；已產生的到場內容與服務單照留。 */
-export function cancelWorkOrder(deps: Deps, actor: LifecycleActor, id: string, reason: string): Promise<WorkOrderView> {
+export function cancelWorkOrder(deps: Deps, actor: LifecycleActor, id: string, reason: string, afterClose: AfterClose): Promise<WorkOrderView> {
   return withProvider(deps.sql, actor.providerId, async (tx) => {
     const current = await lockForTransition(tx, actor, id);
     await markCancelled(tx, id, deps.clock.now(), reason);
@@ -141,7 +151,7 @@ export function cancelWorkOrder(deps: Deps, actor: LifecycleActor, id: string, r
       before: { status: current.status },
       after: { status: 'cancelled', reason },
     });
-    return closeWithBilling(tx, deps.clock, actor.providerId, id);
+    return close(tx, actor.providerId, id, afterClose);
   });
 }
 

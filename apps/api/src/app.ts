@@ -11,6 +11,9 @@ import { categoryRoutes, equipmentRoutes } from './modules/equipment/routes';
 import { fileRoutes } from './modules/files/routes';
 import { searchRoutes } from './modules/search/routes';
 import { workOrderRoutes } from './modules/work-orders/routes';
+import type { AfterClose } from './modules/work-orders/lifecycle';
+import { regenerateBillingDetails } from './modules/billing/details';
+import { lastBillableSheet } from './modules/service-sheets/service';
 import { contractRoutes } from './modules/contracts/routes';
 import { maintenanceRoutes } from './modules/maintenance/routes';
 import { maintenanceTaskRoutes } from './modules/maintenance/task-routes';
@@ -32,6 +35,9 @@ export function createApp({ sql, clock, storage, config }: AppDeps) {
   const authDeps = { sql, clock, sessionTtlMs: config.sessionTtlMs };
   const fileDeps = { sql, clock, storage, sessionTtlMs: config.sessionTtlMs };
   const app = new Hono();
+  // 完工、取消後在同一交易產生計費明細：work-orders 不認識 billing，由這裡組起來。
+  const regenerateBilling: AfterClose = async (tx, providerId, closed) =>
+    regenerateBillingDetails(tx, clock, providerId, closed, await lastBillableSheet(tx, closed.id));
 
   app.get('/api/health', (c) => c.json({ ok: true }));
 
@@ -45,7 +51,7 @@ export function createApp({ sql, clock, storage, config }: AppDeps) {
   app.route('/api/files', fileRoutes(fileDeps));
   app.route('/api/equipment-categories', categoryRoutes(authDeps));
   app.route('/api/equipment', equipmentRoutes(authDeps));
-  app.route('/api/work-orders', workOrderRoutes(authDeps));
+  app.route('/api/work-orders', workOrderRoutes(authDeps, regenerateBilling));
   app.route('/api/search', searchRoutes(authDeps));
   app.route('/api/contracts', contractRoutes(authDeps));
   app.route('/api/maintenance', maintenanceRoutes(authDeps));

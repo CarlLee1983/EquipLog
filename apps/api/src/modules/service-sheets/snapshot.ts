@@ -3,7 +3,7 @@ import { findEquipment } from '../equipment/service';
 import { findPriceItem, listPriceItems } from '../price-list/service';
 import { currentQuoteIn } from '../quotes/service';
 import { loadVisitViews } from '../visits/content';
-import type { PersonSnapshot, WorkOrderRow } from '../work-orders/repository';
+import type { PersonSnapshot, WorkOrderRow } from '../work-orders/service';
 import type { AssignmentRole, WorkOrderKind } from '../work-orders/status';
 import { deriveCharges, type SnapshotCharge, type SnapshotQuote, type SnapshotQuoteLine } from './charges';
 
