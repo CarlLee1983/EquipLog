@@ -1,3 +1,4 @@
+import { extractText, getDocumentProxy } from 'unpdf';
 import type { Harness, TestClient } from './harness';
 import { createEquipment, createSite, createWorkOrder, created } from './intake-fixtures';
 import { recordLabor, recordPart, seedVisitScenario, startVisit } from './visit-fixtures';
@@ -46,7 +47,25 @@ export async function authorize(counter: TestClient, workOrderId: string, lineId
 
 const SIGNER = { name: '王小姐', phone: '0912-111-222', role: '店長' };
 
-const json = (res: Response): Promise<any> => res.json();
+export const json = (res: Response): Promise<any> => res.json();
+
+/** 一張工單的計費明細（對帳人員查看）。 */
+export const detailsOf = async (s: BillingWorld, workOrderId: string): Promise<any[]> =>
+  (await json(await s.reconciler.get(`/api/billing/work-orders/${workOrderId}/details`))).details;
+
+/** 產生（或重跑）月結單草稿，回月結單內容。 */
+export async function draft(client: TestClient, customerId: string, month: string): Promise<any> {
+  const res = await client.post('/api/billing/statements/draft', { customerId, month });
+  if (res.status !== 200) throw new Error(`測試產生草稿失敗：${res.status} ${await res.text()}`);
+  return (await json(res)).statement;
+}
+
+export const allLines = (statement: any): any[] => statement.sites.flatMap((site: any) => site.lines);
+
+export async function pdfText(res: Response): Promise<string> {
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  return (await extractText(await getDocumentProxy(bytes), { mergePages: true })).text;
+}
 
 /** 技師凍結目前內容並由據點人員簽收，回簽收後的版本。 */
 export async function freezeAndSign(tech: TestClient, workOrderId: string): Promise<any> {

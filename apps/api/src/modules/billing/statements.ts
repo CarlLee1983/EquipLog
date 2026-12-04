@@ -5,6 +5,15 @@ import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
 import { findCustomerIn, findSiteIn } from '../customers/service';
 import { findFile, readFileBytes, storeGeneratedFile } from '../files/service';
+import { lockWorkOrder } from '../work-orders/service';
+import {
+  ADJUSTMENT_KIND,
+  adjustmentsOfStatement,
+  eligibleAdjustments,
+  markAdjustments,
+  setAdjustmentMembers,
+  type AdjustmentRow,
+} from './adjustments-repository';
 import { isUnauthorized } from './details';
 import { periodEndingIn } from './period';
 import { renderStatementPdf } from './pdf';
@@ -33,7 +42,9 @@ export type BillingErrorCode =
   | 'statement_not_draft'
   | 'statement_not_confirmed'
   | 'statement_outdated'
-  | 'statement_empty';
+  | 'statement_empty'
+  | 'detail_not_found'
+  | 'detail_not_billed';
 
 export class BillingError extends Error {
   constructor(readonly code: BillingErrorCode) {
@@ -45,14 +56,16 @@ type Deps = Pick<AuthDeps, 'sql' | 'clock'>;
 type StorageDeps = Deps & { storage: ObjectStorage };
 type Actor = { providerId: string; accountId: string };
 
-/** 月結單上的一列：連到工單與服務單版本；合約涵蓋的列照列標準金額、註明應收 0。 */
+/** 月結單上的一列：連到工單與服務單版本；合約涵蓋的列照列標準金額、註明應收 0；調整明細連回原列。 */
 export interface StatementLine {
   id: string;
   workOrderId: string;
   workOrderNumber: number;
   sheetVersionId: string;
   sheetVersionNo: number;
-  kind: DetailRow['sourceKind'];
+  kind: DetailRow['sourceKind'] | typeof ADJUSTMENT_KIND;
+  /** 調整明細連回的原計費明細；一般的列為 null。 */
+  adjustsDetailId: string | null;
   description: string;
   equipmentLabel: string | null;
   serviceDate: string | null;
@@ -101,6 +114,7 @@ const lineOf = (d: DetailRow): StatementLine => ({
   sheetVersionId: d.sheetVersionId,
   sheetVersionNo: d.sheetVersionNo,
   kind: d.sourceKind,
+  adjustsDetailId: null,
   description: d.description,
   equipmentLabel: d.equipmentLabel,
   serviceDate: d.serviceDate,
@@ -115,18 +129,43 @@ const lineOf = (d: DetailRow): StatementLine => ({
   note: d.covered ? COVERED_NOTE : null,
 });
 
-/** 明細依據點分組（依據點名稱、工單編號排序）。 */
-function viewOf(statement: StatementRow, details: DetailRow[]): StatementView {
+/** 調整明細這一列：金額（正或負）就是標準金額與應收，原因當說明，工單、服務單版本與據點取自原列。 */
+const adjustmentLineOf = (a: AdjustmentRow): StatementLine => ({
+  id: a.id,
+  workOrderId: a.original.workOrderId,
+  workOrderNumber: a.original.workOrderNumber,
+  sheetVersionId: a.original.sheetVersionId,
+  sheetVersionNo: a.original.sheetVersionNo,
+  kind: ADJUSTMENT_KIND,
+  adjustsDetailId: a.originalDetailId,
+  description: a.reason,
+  equipmentLabel: a.original.equipmentLabel,
+  serviceDate: a.original.serviceDate,
+  quantity: 1,
+  unit: null,
+  unitPrice: a.amount,
+  standardAmount: a.amount,
+  covered: false,
+  contractId: null,
+  receivable: a.amount,
+  warrantyExpiresOn: null,
+  note: `調整原列：${a.original.description}`,
+});
+
+/** 明細與調整明細依據點分組（明細已依據點名稱、工單編號排序；同據點內先明細、後調整，只有調整的據點排在最後）。 */
+function viewOf(statement: StatementRow, details: DetailRow[], adjustments: AdjustmentRow[]): StatementView {
   const sites: StatementSite[] = [];
-  for (const detail of details) {
-    let site = sites.find((s) => s.siteId === detail.siteId);
+  const add = (place: { siteId: string; siteName: string; siteAddress: string }, line: StatementLine) => {
+    let site = sites.find((s) => s.siteId === place.siteId);
     if (!site) {
-      site = { siteId: detail.siteId, siteName: detail.siteName, siteAddress: detail.siteAddress, lines: [], subtotal: 0 };
+      site = { siteId: place.siteId, siteName: place.siteName, siteAddress: place.siteAddress, lines: [], subtotal: 0 };
       sites.push(site);
     }
-    site.lines.push(lineOf(detail));
-    site.subtotal += detail.receivable;
-  }
+    site.lines.push(line);
+    site.subtotal += line.receivable;
+  };
+  for (const detail of details) add(detail, lineOf(detail));
+  for (const adjustment of adjustments) add(adjustment.original, adjustmentLineOf(adjustment));
   return {
     id: statement.id,
     number: statement.number,
@@ -177,9 +216,11 @@ async function syncDraftMembers(tx: Tx, statement: StatementRow): Promise<void> 
   );
   const included = [...groupByWorkOrder(inPeriod).values()].filter((group) => !group.some(isUnauthorized)).flat();
   await setDraftMembers(tx, statement.id, included.map((d) => d.id));
+  await setAdjustmentMembers(tx, statement.id, (await eligibleAdjustments(tx, statement)).map((a) => a.id));
 }
 
-const statementViewIn = async (tx: Tx, statement: StatementRow) => viewOf(statement, await detailsOfStatement(tx, statement.id));
+const statementViewIn = async (tx: Tx, statement: StatementRow) =>
+  viewOf(statement, await detailsOfStatement(tx, statement.id), await adjustmentsOfStatement(tx, statement.id));
 
 export interface DraftInput {
   customerId: string;
@@ -231,6 +272,9 @@ export function confirmStatement(deps: StorageDeps, actor: Actor, id: string, co
     const statement = await lockStatement(tx, id);
     if (!statement) throw new BillingError('statement_not_found');
     if (statement.status !== 'draft') throw new BillingError('statement_not_draft');
+    // 先鎖住可能進這張月結單的工單：完工後的修正（重新簽收、記未簽收理由）與確認共用工單列鎖，確認算雜湊與鎖定各列之間內容不會被改。
+    const candidates = await listUnbilledDetails(tx, statement.customerId);
+    for (const workOrderId of [...new Set(candidates.map((d) => d.workOrderId))].sort()) await lockWorkOrder(tx, workOrderId);
     await syncDraftMembers(tx, statement);
     const draft = await statementViewIn(tx, statement);
     if (draft.contentHash !== contentHash) throw new BillingError('statement_outdated');
@@ -241,6 +285,7 @@ export function confirmStatement(deps: StorageDeps, actor: Actor, id: string, co
     const file = await storeGeneratedFile(tx, deps, actor.providerId, { id: crypto.randomUUID(), contentType: 'application/pdf', bytes: pdf });
     await markConfirmed(tx, id, { at: confirmedAt, by: actor.accountId, pdfFileId: file.id });
     await markDetails(tx, id, 'unbilled', 'billed');
+    await markAdjustments(tx, id, 'unbilled', 'billed');
     await recordOperation(tx, deps.clock, {
       providerId: actor.providerId,
       actorAccountId: actor.accountId,
@@ -270,6 +315,7 @@ export function postStatement(deps: Deps, actor: Actor, id: string): Promise<Sta
     if (statement.status !== 'confirmed') throw new BillingError('statement_not_confirmed');
     await markPosted(tx, id, { at: deps.clock.now(), by: actor.accountId });
     await markDetails(tx, id, 'billed', 'posted');
+    await markAdjustments(tx, id, 'billed', 'posted');
     const view = await statementViewIn(tx, (await findStatement(tx, id))!);
     await recordOperation(tx, deps.clock, {
       providerId: actor.providerId,

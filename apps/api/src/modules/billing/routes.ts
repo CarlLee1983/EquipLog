@@ -1,9 +1,10 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { uuid } from '../../validation';
+import { required, uuid } from '../../validation';
 import type { ObjectStorage } from '../../storage/object-storage';
 import { requireAuth, requireRole, type AuthEnv } from '../auth/middleware';
 import type { AuthDeps } from '../auth/service';
+import { createAdjustment, listWorkOrderAdjustments } from './adjustments';
 import { listWorkOrderDetails } from './details';
 import { STATEMENT_STATUSES } from './repository';
 import {
@@ -27,6 +28,8 @@ const BILLING_ERROR_STATUS: Record<BillingErrorCode, 404 | 409> = {
   statement_not_confirmed: 409,
   statement_outdated: 409,
   statement_empty: 409,
+  detail_not_found: 404,
+  detail_not_billed: 409,
 };
 
 const invalidRequest = { error: 'invalid_request' } as const;
@@ -35,6 +38,7 @@ const actorOf = (auth: { providerId: string; account: { id: string } }) => ({ pr
 
 const draftBody = z.strictObject({ customerId: uuid, month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 const confirmBody = z.strictObject({ contentHash: z.string().regex(/^[0-9a-f]{64}$/) });
+const adjustmentBody = z.strictObject({ amount: z.number().int().refine((n) => n !== 0).refine((n) => Math.abs(n) <= 99_999_999), reason: required });
 const listQuery = z.object({ customerId: uuid.optional(), status: z.enum(STATEMENT_STATUSES).optional() });
 
 /**
@@ -59,8 +63,19 @@ export function billingRoutes(deps: RouteDeps) {
 
   app.get('/work-orders/:id/details', async (c) => {
     const id = uuid.safeParse(c.req.param('id'));
-    if (!id.success) return c.json({ details: [] });
-    return c.json({ details: await listWorkOrderDetails(deps, c.get('auth').providerId, id.data) });
+    if (!id.success) return c.json({ details: [], adjustments: [] });
+    const providerId = c.get('auth').providerId;
+    const [details, adjustments] = await Promise.all([listWorkOrderDetails(deps, providerId, id.data), listWorkOrderAdjustments(deps, providerId, id.data)]);
+    return c.json({ details, adjustments });
+  });
+
+  // 月結單確認後才發現的錯誤：對已列月結的明細建立調整明細（列入下一期月結單）。
+  app.post('/details/:id/adjustments', async (c) => {
+    const id = uuid.safeParse(c.req.param('id'));
+    if (!id.success) throw new BillingError('detail_not_found');
+    const body = adjustmentBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    return c.json({ adjustment: await createAdjustment(deps, actorOf(c.get('auth')), id.data, body.data) }, 201);
   });
 
   app.get('/statements', async (c) => {

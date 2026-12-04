@@ -460,18 +460,17 @@ describe('授權', () => {
     expect(await authorizationLog(w)).toEqual([]);
   });
 
-  test('已完工的工單不能再記授權；對帳人員與未登入被拒', async () => {
+  test('已完工的工單在月結確認前仍可補記授權（請款前先補齊）；對帳人員與未登入被拒', async () => {
     const w = await seed();
     const quote = await saveQuote(w.counter, w, null, [freeLine('檢修', 1000)]);
 
     expect((await authorize(w.reconciler, w, quote.lines[0].id)).status).toBe(403);
     expect((await authorize(h.anonymous(), w, quote.lines[0].id)).status).toBe(401);
     await completeWorkOrder(h, w.workOrder.id, h.clock.now());
-    const closed = await authorize(w.counter, w, quote.lines[0].id);
+    const late = await authorize(w.counter, w, quote.lines[0].id);
 
-    expect(closed.status).toBe(409);
-    expect(await json(closed)).toEqual({ error: 'work_order_closed' });
-    expect(await authorizationLog(w)).toEqual([]);
+    expect(late.status).toBe(201);
+    expect(await authorizationLog(w)).toHaveLength(1);
   });
 
   test('技師只能記錄「現場簽名」：其他方式被拒且沒有留下任何記錄，同樣的請求改成現場簽名就成功', async () => {

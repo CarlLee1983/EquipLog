@@ -1,7 +1,8 @@
 import { createPdfWriter, formatTime } from '../../pdf/writer';
+import { ADJUSTMENT_KIND } from './adjustments-repository';
 import type { StatementView } from './statements';
 
-const KIND_LABELS = { part: '用料', labor: '工時', visit_fee: '到場費', other: '其他' } as const;
+const KIND_LABELS = { part: '用料', labor: '工時', visit_fee: '到場費', other: '其他', [ADJUSTMENT_KIND]: '調整' } as const;
 const STATUS_LABELS = { draft: '草稿', confirmed: '已確認', posted: '已入帳' } as const;
 
 const money = (amount: number) => amount.toLocaleString('en-US');
@@ -22,6 +23,10 @@ export async function renderStatementPdf(view: StatementView): Promise<Uint8Arra
     for (const line of site.lines) {
       const where = [line.equipmentLabel, line.serviceDate && `到場 ${line.serviceDate}`].filter(Boolean).join('　');
       writer.line(`工單 #${line.workOrderNumber}　服務單第 ${line.sheetVersionNo} 版　${KIND_LABELS[line.kind]}　${line.description}${where ? `　${where}` : ''}`);
+      if (line.kind === ADJUSTMENT_KIND) {
+        writer.line(`　　調整金額 ${money(line.receivable)}　${line.note}`);
+        continue;
+      }
       const quantity = `${line.quantity}${line.unit ?? ''} × ${money(line.unitPrice)}`;
       writer.line(
         line.covered

@@ -26,6 +26,7 @@ export const WORK_ORDER_ERROR_STATUS: Record<WorkOrderErrorCode, 400 | 403 | 404
   invalid_technician: 400,
   lead_required: 400,
   work_order_closed: 409,
+  billing_locked: 409,
   not_assigned: 403,
   invalid_transition: 409,
   service_sheet_unsigned: 409,

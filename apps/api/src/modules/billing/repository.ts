@@ -163,6 +163,11 @@ export async function hasLockedDetails(tx: Tx, workOrderId: string): Promise<boo
   return row.locked;
 }
 
+export async function findDetail(tx: Tx, id: string): Promise<DetailRow | null> {
+  const [row] = await tx`SELECT ${tx.unsafe(DETAIL_COLUMNS)} FROM billing_details WHERE id = ${id}`;
+  return row ? toDetail(row) : null;
+}
+
 export async function detailsOfWorkOrder(tx: Tx, workOrderId: string): Promise<DetailRow[]> {
   const rows = await tx`SELECT ${tx.unsafe(DETAIL_COLUMNS)} FROM billing_details WHERE work_order_id = ${workOrderId} ORDER BY seq`;
   return rows.map(toDetail);
@@ -239,8 +244,10 @@ export interface StatementSummary extends StatementRow {
 export async function listStatements(tx: Tx, filter: { customerId: string | null; status: StatementStatus | null }): Promise<StatementSummary[]> {
   const rows = await tx`
     SELECT ${tx.unsafe(STATEMENT_COLUMNS)},
-           (SELECT COUNT(*)::int FROM billing_details d WHERE d.statement_id = statements.id) AS line_count,
-           (SELECT COALESCE(SUM(d.receivable), 0)::int FROM billing_details d WHERE d.statement_id = statements.id) AS total_receivable
+           (SELECT COUNT(*)::int FROM billing_details d WHERE d.statement_id = statements.id)
+             + (SELECT COUNT(*)::int FROM billing_adjustments a WHERE a.statement_id = statements.id) AS line_count,
+           (SELECT COALESCE(SUM(d.receivable), 0)::int FROM billing_details d WHERE d.statement_id = statements.id)
+             + (SELECT COALESCE(SUM(a.amount), 0)::int FROM billing_adjustments a WHERE a.statement_id = statements.id) AS total_receivable
     FROM statements
     WHERE (${filter.customerId}::uuid IS NULL OR customer_id = ${filter.customerId}) AND (${filter.status}::text IS NULL OR status = ${filter.status})
     ORDER BY seq DESC`;

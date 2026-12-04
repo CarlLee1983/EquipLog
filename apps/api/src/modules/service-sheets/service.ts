@@ -7,16 +7,17 @@ import { regenerateBillingDetails } from '../billing/details';
 import { findFile, readFileBytes, storeGeneratedFile } from '../files/service';
 import { CLOSED_STATUSES } from '../work-orders/status';
 import type { WorkOrderRow } from '../work-orders/repository';
-import { lockWorkOrderForSheet, readableWorkOrder, type Viewer } from '../work-orders/service';
+import { lockCorrectableWorkOrder, lockWorkOrderForSheet, readableWorkOrder, type Viewer } from '../work-orders/service';
 import type { ObjectStorage } from '../../storage/object-storage';
 import { renderServiceSheetPdf } from './pdf';
 import {
   findVersion,
   insertVersion,
-  latestSignedVersion,
+  latestBillableVersion,
   latestVersion,
   listVersions,
   markSigned,
+  markUnsignedReason,
   updateDraft,
   type SheetRow,
   type SignedInfo,
@@ -25,7 +26,13 @@ import { buildSnapshot, hashSnapshot } from './snapshot';
 
 export type { SheetRow } from './repository';
 
-export type ServiceSheetErrorCode = 'service_sheet_not_found' | 'already_signed' | 'no_changes' | 'sheet_outdated' | 'signature_not_found';
+export type ServiceSheetErrorCode =
+  | 'service_sheet_not_found'
+  | 'already_signed'
+  | 'no_changes'
+  | 'sheet_outdated'
+  | 'signature_not_found'
+  | 'work_order_not_closed';
 
 export class ServiceSheetError extends Error {
   constructor(readonly code: ServiceSheetErrorCode) {
@@ -80,14 +87,18 @@ async function syncLatest(
 
 /**
  * 到場內容被修改後呼叫（與修改同一個交易、已鎖住工單）：只要工單已有服務單版本，就讓最新版反映修改。
- * 沒有任何版本時什麼都不做，第一版由技師在到場結束時凍結。
+ * 沒有任何版本時什麼都不做，第一版由技師在到場結束時凍結。工單已結束時，修改可能讓原本記了未簽收理由的版本失效，
+ * 所以計費明細一併從目前最後可計費的版本重算（內容沒變的列照舊，不會重複）。
  */
 export async function refreshAfterEdit(tx: Tx, clock: Clock, actor: Actor, workOrder: WorkOrderRow): Promise<void> {
   await syncLatest(tx, clock, actor, workOrder, false);
+  if (CLOSED_STATUSES.includes(workOrder.status)) {
+    await regenerateBillingDetails(tx, clock, actor.providerId, workOrder, await lastBillableSheet(tx, workOrder.id));
+  }
 }
 
-/** 工單最後簽收的服務單版本（計費明細的來源）；還沒有簽收過的版本回 null。 */
-export const lastSignedSheet = (tx: Tx, workOrderId: string): Promise<SheetRow | null> => latestSignedVersion(tx, workOrderId);
+/** 工單最後可計費的服務單版本（已簽收、或已記未簽收理由；計費明細的來源）；沒有回 null。 */
+export const lastBillableSheet = (tx: Tx, workOrderId: string): Promise<SheetRow | null> => latestBillableVersion(tx, workOrderId);
 
 /** 工單最新一版服務單是否已簽收（沒有任何版本算未簽收）。 */
 export async function isLatestSheetSigned(tx: Tx, workOrderId: string): Promise<boolean> {
@@ -155,6 +166,33 @@ export function signServiceSheet(deps: SheetDeps, actor: Actor, sheetId: string,
     // 工單結束後才簽收（完工時記了未簽收理由、或取消後補簽）：計費明細以這個新的最後簽收版本重新產生。
     if (CLOSED_STATUSES.includes(workOrder.status)) await regenerateBillingDetails(tx, deps.clock, actor.providerId, workOrder, signedSheet);
     return signedSheet;
+  });
+}
+
+/**
+ * 完工或取消後，客戶沒有簽收最新內容（完工後修正用料、補記授權之後的新版本）：櫃檯記下理由，這一版就成為計費明細的來源。
+ * 先讓最新版跟上工單目前的內容（沒有版本就建第一版）；最新內容已簽收就沒有東西可記（already_signed）。
+ * 月結單已確認（明細已列月結）的工單回 billing_locked；未結的工單不適用（完工時有自己的未簽收理由）。
+ */
+export function waiveSignature(deps: Deps, actor: Actor, workOrderId: string, reason: string): Promise<SheetRow> {
+  return withProvider(deps.sql, actor.providerId, async (tx) => {
+    const workOrder = await lockCorrectableWorkOrder(tx, workOrderId);
+    if (!CLOSED_STATUSES.includes(workOrder.status)) throw new ServiceSheetError('work_order_not_closed');
+    const { sheet } = (await syncLatest(tx, deps.clock, actor, workOrder, true))!;
+    if (sheet.signed !== null) throw new ServiceSheetError('already_signed');
+    await markUnsignedReason(tx, sheet.id, reason);
+    await recordOperation(tx, deps.clock, {
+      providerId: actor.providerId,
+      actorAccountId: actor.accountId,
+      action: 'service_sheet.signature_waived',
+      targetType: 'service_sheet_version',
+      targetId: sheet.id,
+      before: { unsignedReason: sheet.unsignedReason },
+      after: { versionNo: sheet.versionNo, contentHash: sheet.contentHash, unsignedReason: reason },
+    });
+    const waived = (await findVersion(tx, sheet.id))!;
+    await regenerateBillingDetails(tx, deps.clock, actor.providerId, workOrder, waived);
+    return waived;
   });
 }
 

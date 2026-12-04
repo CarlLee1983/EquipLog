@@ -3,7 +3,7 @@ import { send } from './api';
 export type StatementStatus = 'draft' | 'confirmed' | 'posted';
 
 export const STATEMENT_STATUS_LABEL: Record<StatementStatus, string> = { draft: '草稿', confirmed: '已確認', posted: '已入帳' };
-export const BILLING_KIND_LABEL = { part: '用料', labor: '工時', visit_fee: '到場費', other: '其他' } as const;
+export const BILLING_KIND_LABEL = { part: '用料', labor: '工時', visit_fee: '到場費', other: '其他', adjustment: '調整' } as const;
 
 export interface StatementLine {
   id: string;
@@ -12,6 +12,8 @@ export interface StatementLine {
   sheetVersionId: string;
   sheetVersionNo: number;
   kind: keyof typeof BILLING_KIND_LABEL;
+  /** 調整明細連回的原計費明細；一般的列為 null。 */
+  adjustsDetailId: string | null;
   description: string;
   equipmentLabel: string | null;
   serviceDate: string | null;
@@ -82,6 +84,11 @@ export async function confirmStatement(id: string, contentHash: string): Promise
 
 export async function postStatement(id: string): Promise<Statement> {
   return (await (await ok(await send('POST', `/api/billing/statements/${id}/post`, {}))).json()).statement;
+}
+
+/** 月結單確認後才發現的錯誤：對已列月結的明細建立調整明細（正或負），列入下一期月結單。 */
+export async function createAdjustment(detailId: string, amount: number, reason: string): Promise<void> {
+  await ok(await send('POST', `/api/billing/details/${detailId}/adjustments`, { amount, reason }));
 }
 
 export const statementPdfUrl = (id: string) => `/api/billing/statements/${id}/pdf`;

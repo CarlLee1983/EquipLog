@@ -5,6 +5,7 @@ import {
   PENDING_REASON_LABEL,
   STATEMENT_STATUS_LABEL,
   confirmStatement,
+  createAdjustment,
   fetchPending,
   fetchStatement,
   fetchStatements,
@@ -42,6 +43,14 @@ async function run(action: () => Promise<void>) {
 
 const open = (id: string) => run(async () => void (current.value = await fetchStatement(id)));
 const makeDraft = () => run(async () => void (current.value = await runDraft(customerId.value, month.value)));
+// 調整明細：月結單確認後才發現的錯誤，連回原列、列入下一期。
+const adjusting = ref<{ detailId: string; amount: number; reason: string } | null>(null);
+const adjust = () =>
+  run(async () => {
+    const { detailId, amount, reason } = adjusting.value!;
+    await createAdjustment(detailId, amount, reason);
+    adjusting.value = null;
+  });
 const confirm = () => run(async () => void (current.value = await confirmStatement(current.value!.id, current.value!.contentHash)));
 const post = () => run(async () => void (current.value = await postStatement(current.value!.id)));
 
@@ -83,12 +92,21 @@ onMounted(() =>
               <td>{{ line.serviceDate }}</td>
               <td>{{ line.standardAmount.toLocaleString() }}</td>
               <td>{{ line.receivable.toLocaleString() }}</td>
-              <td>{{ line.note }}</td>
+              <td>
+                {{ line.note }}
+                <button v-if="current.status !== 'draft' && line.kind !== 'adjustment'" type="button" @click="adjusting = { detailId: line.id, amount: 0, reason: '' }">調整</button>
+              </td>
             </tr>
           </tbody>
         </table>
         <p>據點小計 {{ site.subtotal.toLocaleString() }}</p>
       </section>
+      <form v-if="adjusting" @submit.prevent="adjust">
+        <input v-model.number="adjusting.amount" type="number" step="1" placeholder="調整金額（正或負）" required />
+        <input v-model="adjusting.reason" placeholder="原因" required />
+        <button type="submit">建立調整明細（列入下一期）</button>
+        <button type="button" @click="adjusting = null">取消</button>
+      </form>
       <p><strong>合計應收 {{ current.totalReceivable.toLocaleString() }} 元（含稅）</strong></p>
       <button v-if="current.status === 'draft'" type="button" @click="confirm">確認並凍結 PDF</button>
       <button v-if="current.status === 'confirmed'" type="button" @click="post">標為已入帳</button>

@@ -11,6 +11,7 @@ import {
   addInspection,
   addPart,
   changePeriod,
+  correctPartQuantity,
   createVisit,
   equipmentHistory,
   equipmentParts,
@@ -25,6 +26,7 @@ const VISIT_ERROR_STATUS: Record<VisitErrorCode, 400 | 404 | 409> = {
   equipment_not_found: 404,
   equipment_not_at_site: 400,
   photo_not_found: 404,
+  part_not_found: 404,
   invalid_period: 400,
   invalid_crew: 400,
   labor_not_in_crew: 400,
@@ -69,6 +71,7 @@ const periodBody = z
 
 const inspectionBody = z.object({ equipmentId: uuid, observation: required, photoFileIds: z.array(uuid).default([]), clientRequestId });
 const partBody = z.object({ equipmentId: uuid, name: required, quantity: z.number().positive().max(999999.99), unit: optionalText, clientRequestId });
+const partQuantityBody = z.object({ quantity: partBody.shape.quantity });
 // 工時以 0.5 小時為單位（規格「計費規則」）。
 const laborBody = z.object({ equipmentId: uuid, accountId: uuid, hours: z.number().positive().max(24).multipleOf(0.5) });
 
@@ -123,6 +126,20 @@ export function visitRoutes(deps: AuthDeps) {
     if (!body.success) return c.json(invalidRequest, 400);
     const { record, created } = await addPart(deps, actorOf(c.get('auth')), visitId(c.req.param('id')), body.data);
     return c.json({ part: record }, created ? 201 : 200);
+  });
+
+  // 完工後（月結確認前）的用料更正：櫃檯與負責人，不是技師。
+  app.patch('/:id/parts/:partId', requireAuth(deps), requireRole('counter'), async (c) => {
+    const body = partQuantityBody.safeParse(await readJson(c));
+    if (!body.success) return c.json(invalidRequest, 400);
+    const part = await correctPartQuantity(
+      deps,
+      actorOf(c.get('auth')),
+      visitId(c.req.param('id')),
+      idParam(c.req.param('partId'), new VisitError('part_not_found')),
+      body.data.quantity,
+    );
+    return c.json({ part });
   });
 
   app.put('/:id/labor', ...technicianOnly, async (c) => {

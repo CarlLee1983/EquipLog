@@ -200,6 +200,16 @@ export async function insertPart(
   return row ? toPart(row) : null;
 }
 
+export async function findPart(tx: Tx, visitId: string, partId: string): Promise<PartRow | null> {
+  const [row] = await tx`SELECT *, quantity::float8 AS quantity FROM visit_parts WHERE id = ${partId} AND visit_id = ${visitId}`;
+  return row ? toPart(row) : null;
+}
+
+export async function updatePartQuantity(tx: Tx, partId: string, quantity: number): Promise<PartRow> {
+  const [row] = await tx`UPDATE visit_parts SET quantity = ${quantity} WHERE id = ${partId} RETURNING *, quantity::float8 AS quantity`;
+  return toPart(row);
+}
+
 export async function findInspectionByRequest(tx: Tx, accountId: string, clientRequestId: string): Promise<InspectionRow | null> {
   const rows = await tx`SELECT * FROM visit_inspections WHERE created_by = ${accountId} AND client_request_id = ${clientRequestId}`;
   return (await withPhotos(tx, rows))[0] ?? null;
