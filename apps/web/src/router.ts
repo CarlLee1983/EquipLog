@@ -3,6 +3,7 @@ import { ensureSessionLoaded, identity } from './session';
 import HomeView from './views/HomeView.vue';
 import CustomersView from './views/CustomersView.vue';
 import EquipmentView from './views/EquipmentView.vue';
+import IntakeView from './views/IntakeView.vue';
 import ContractsView from './views/ContractsView.vue';
 import MaintenanceView from './views/MaintenanceView.vue';
 import LoginView from './views/LoginView.vue';
@@ -14,6 +15,7 @@ export const router = createRouter({
     { path: '/login', name: 'login', component: LoginView },
     { path: '/customers', name: 'customers', component: CustomersView },
     { path: '/equipment', name: 'equipment', component: EquipmentView },
+    { path: '/intake', name: 'intake', component: IntakeView },
     { path: '/contracts', name: 'contracts', component: ContractsView },
     { path: '/maintenance', name: 'maintenance', component: MaintenanceView },
   ],

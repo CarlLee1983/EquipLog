@@ -9,6 +9,8 @@ import { auditRoutes } from './modules/audit/routes';
 import { providerRoutes } from './modules/providers/routes';
 import { categoryRoutes, equipmentRoutes } from './modules/equipment/routes';
 import { fileRoutes } from './modules/files/routes';
+import { searchRoutes } from './modules/search/routes';
+import { workOrderRoutes } from './modules/work-orders/routes';
 import { contractRoutes } from './modules/contracts/routes';
 import { maintenanceRoutes } from './modules/maintenance/routes';
 
@@ -36,6 +38,8 @@ export function createApp({ sql, clock, storage, config }: AppDeps) {
   app.route('/api/files', fileRoutes(fileDeps));
   app.route('/api/equipment-categories', categoryRoutes(authDeps));
   app.route('/api/equipment', equipmentRoutes(authDeps));
+  app.route('/api/work-orders', workOrderRoutes(authDeps));
+  app.route('/api/search', searchRoutes(authDeps));
   app.route('/api/contracts', contractRoutes(authDeps));
   app.route('/api/maintenance', maintenanceRoutes(authDeps));
 

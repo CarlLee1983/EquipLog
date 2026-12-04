@@ -12,6 +12,7 @@ import {
   insertAccount,
   insertInvitation,
   listAccounts,
+  listActiveTechnicians,
   lockAccount,
   lockOtherActiveOwners,
   lockPendingInvitation,
@@ -38,6 +39,11 @@ const sameRoles = (a: readonly Role[], b: readonly Role[]) => [...a].sort().join
 
 export function listProviderAccounts(deps: Deps, providerId: string): Promise<AccountRow[]> {
   return withProvider(deps.sql, providerId, (tx) => listAccounts(tx));
+}
+
+/** 派工候選人：啟用中且具技師角色的帳號（登入權限與負責人身分無關，所以不含只有負責人角色的帳號）。 */
+export function listProviderTechnicians(deps: Deps, providerId: string): Promise<{ id: string; name: string }[]> {
+  return withProvider(deps.sql, providerId, (tx) => listActiveTechnicians(tx));
 }
 
 export interface InviteInput {

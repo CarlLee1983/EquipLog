@@ -42,6 +42,16 @@ export async function listAccounts(tx: Tx): Promise<AccountRow[]> {
   return rows.map(toAccount);
 }
 
+/** 啟用中、具技師角色的帳號（派工的候選人）。 */
+export async function listActiveTechnicians(tx: Tx): Promise<{ id: string; name: string }[]> {
+  const technician: Role = 'technician';
+  const rows = await tx`
+    SELECT id, name FROM accounts
+    WHERE ${technician} = ANY(roles) AND disabled_at IS NULL
+    ORDER BY created_at, email`;
+  return rows.map((row: { id: string; name: string }) => ({ id: row.id, name: row.name }));
+}
+
 /** 鎖住該列直到交易結束；RLS 之外的維保商讀不到，回 null。 */
 export async function lockAccount(tx: Tx, id: string): Promise<AccountRow | null> {
   const [row] = await tx`SELECT id, email, name, roles, disabled_at, created_at FROM accounts WHERE id = ${id} FOR UPDATE`;
