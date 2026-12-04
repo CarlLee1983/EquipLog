@@ -15,6 +15,7 @@ import { contractRoutes } from './modules/contracts/routes';
 import { maintenanceRoutes } from './modules/maintenance/routes';
 import { priceListRoutes } from './modules/price-list/routes';
 import { quoteRoutes } from './modules/quotes/routes';
+import { serviceSheetRoutes, workOrderSheetRoutes } from './modules/service-sheets/routes';
 import { equipmentHistoryRoutes, technicianRoutes, visitRoutes, workOrderVisitRoutes } from './modules/visits/routes';
 
 export interface AppDeps {
@@ -51,6 +52,8 @@ export function createApp({ sql, clock, storage, config }: AppDeps) {
   app.route('/api/technician', technicianRoutes(authDeps));
   app.route('/api/price-list', priceListRoutes(authDeps));
   app.route('/api/work-orders', quoteRoutes(authDeps));
+  app.route('/api/work-orders', workOrderSheetRoutes(fileDeps));
+  app.route('/api/service-sheets', serviceSheetRoutes(fileDeps));
 
   return app;
 }

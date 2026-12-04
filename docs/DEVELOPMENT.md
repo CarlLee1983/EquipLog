@@ -129,6 +129,8 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
 | `modules/maintenance`、`migrations/t029_*` | `maintenance.test.ts`，再跑全部 |
 | `modules/price-list`、`modules/quotes`、`migrations/t023_*`、`apps/web/src/views/QuoteView.vue` | `price-list.test.ts`、`quotes.test.ts`（授權憑證用到 MinIO），再跑全部；動到 `work-orders/service.ts` 的 `lockOpenWorkOrder` 或聯絡人解析也要跑 `work-orders.test.ts` |
+
+| `modules/service-sheets`、`modules/work-orders/lifecycle.ts`、`migrations/t021_*`、`assets/fonts` | `service-sheets.test.ts`、`lifecycle.test.ts`（需要 MinIO），再跑全部；動到 `modules/visits` 的寫入也要跑 `visits.test.ts` |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -184,6 +186,13 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 讀取：`GET /:id/quote[?version=n]`（櫃檯、對帳人員、負責人、被指派的技師）、`GET /:id/quote/print`（A4 HTML，櫃檯／對帳人員／負責人）、`GET /:id/authorizers`（據點與其客戶的聯絡人，授權人候選）。項目回 `authorization`：`approved`／`declined`／`unauthorized`（沒有任何授權記錄＝未授權）。
 - 授權：`POST /:id/quote/authorizations`，綁「報價版本 × 項目」（`lineId` 決定版本；新版本的項目不繼承舊版本的授權）。授權人 `{contactId}` 或手打 `{name, phone, role}`，存快照；`method` 為 phone／line／on_site_signature／written；`evidenceFileId` 為已上傳的檔案。同一項目可再記，以最後一筆為準。只有技師角色的帳號只能記 `on_site_signature`（403 `method_not_allowed`）且須被指派到該工單（403 `not_assigned`）。
 - 操作紀錄 action：`price_list_item.created／updated／deleted`、`quote.version_created`、`quote.authorization_recorded`。
+
+## 服務單與工單狀態（#21）
+
+- 模組 `modules/service-sheets`（表 service_sheet_versions）：版本內容是凍結的 JSON 快照（據點／客戶快照、報修、所有到場的檢查／用料／工時，結構見 `snapshot.ts`，#23 的報價與收費項目加進來時擴充並把 `schemaVersion` 加一）。`POST /api/work-orders/:id/service-sheets`（被指派的技師）建第一版或刷新未簽收版本；`POST /api/service-sheets/:id/sign` 帶看到的 `contentHash` 與簽收人，凍結 PDF 後一次寫入；`GET /api/service-sheets/:id/pdf` 補印（已簽收的回簽收當時存的檔案，未簽收的即時印出）。
+- 已簽收的版本不可變（資料庫 trigger 擋 UPDATE／DELETE）。到場內容（visits 模組的五個寫入）修改後，只要工單已有版本，就在同一交易呼叫 `service-sheets/service.ts` 的 `refreshAfterEdit`：最新版未簽收就就地更新，已簽收就開下一版並寫操作紀錄 `service_sheet.revised_after_signing`。**新增任何會改變到場內容的寫入，也要呼叫它。**
+- PDF 用 pdf-lib 與內嵌的 Noto Sans TC（`apps/api/assets/fonts`，SIL OFL）；測試用 `unpdf` 取出文字。
+- 工單狀態轉換在 `work-orders/lifecycle.ts`：暫停（`POST /:id/hold`，處理中才行，帶原因、責任人、追蹤日）、恢復（`/resume`，或新增到場即視同恢復）、完工（`/complete`，最後服務單須已簽收，否則要帶 `unsignedReason`）、取消（`/cancel`，必填原因，到場後仍可）。待料／待回訪清單 `GET /api/work-orders/holds`。Web：`/work-orders`（櫃檯）、技師頁 `/tech` 的服務單面板。
 
 ## 部署與環境備註
 

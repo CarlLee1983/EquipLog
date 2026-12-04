@@ -11,6 +11,7 @@ import { identity } from '../session';
 import EntryForms from './EntryForms.vue';
 import EquipmentPhoto from './EquipmentPhoto.vue';
 import ResendPanel from './ResendPanel.vue';
+import ServiceSheetPanel from './ServiceSheetPanel.vue';
 
 const assignments = ref<TechWorkOrder[]>([]);
 const detail = ref<TechWorkOrderDetail | null>(null);
@@ -200,6 +201,8 @@ onMounted(async () => {
         <label>銘牌照片 <input type="file" accept="image/*" capture="environment" @change="nameplate = ($event.target as HTMLInputElement).files?.[0] ?? null" /></label>
         <button type="submit">新增設備</button>
       </form>
+
+      <ServiceSheetPanel :work-order-id="detail.workOrder.id" :status="detail.workOrder.status" @changed="refreshDetail" />
 
       <h3>到場紀錄</h3>
       <button type="button" @click="begin">開始到場</button>
