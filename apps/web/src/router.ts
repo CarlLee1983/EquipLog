@@ -10,6 +10,7 @@ import TechView from './views/TechView.vue';
 import PriceListView from './views/PriceListView.vue';
 import QuoteView from './views/QuoteView.vue';
 import WorkOrderBoardView from './views/WorkOrderBoardView.vue';
+import BillingView from './views/BillingView.vue';
 import LoginView from './views/LoginView.vue';
 
 export const router = createRouter({
@@ -24,6 +25,7 @@ export const router = createRouter({
     { path: '/maintenance', name: 'maintenance', component: MaintenanceView },
     { path: '/tech', name: 'tech', component: TechView },
     { path: '/price-list', name: 'price-list', component: PriceListView },
+    { path: '/billing', name: 'billing', component: BillingView },
     { path: '/work-orders/:id/quote', name: 'quote', component: QuoteView },
     { path: '/work-orders', name: 'work-orders', component: WorkOrderBoardView },
   ],

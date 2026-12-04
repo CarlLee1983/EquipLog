@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { createHarness, type Harness, type TestClient } from '../../../test/support/harness';
+import { authorize, laborLine, partLine, putQuote } from '../../../test/support/billing-fixtures';
 import { recordInspection, recordLabor, recordPart, seedVisitScenario, startVisit } from '../../../test/support/visit-fixtures';
 
 let h: Harness;
@@ -247,5 +248,52 @@ describe('簽收內容與權限', () => {
     }
     const missingWorkOrder = await otherOwner.get(`/api/work-orders/${wo.id}/service-sheets`);
     expect(missingWorkOrder.status).toBe(404);
+  });
+});
+
+describe('快照帶著報價與收費項目', () => {
+  test('凍結當下的報價、授權狀態與收費項目都在快照裡；授權之後變了，舊雜湊不能簽收，重新凍結才反映', async () => {
+    const s = await seedVisitScenario(h);
+    const wo = await s.dispatched();
+    const quote = await putQuote(s.counter, wo.id, null, [partLine('壓縮機', 1800, 1), laborLine(600, 2)]);
+    const visit = await startVisit(s.lead, wo.id);
+    await recordPart(s.lead, visit.id, s.bigFridge.id, '壓縮機', 1);
+    await recordLabor(s.lead, visit.id, s.bigFridge.id, s.technicianAccount.id, 1.5);
+
+    const frozen = await freeze(s.lead, wo.id);
+    expect(frozen.snapshot.schemaVersion).toBe(2);
+    expect(frozen.snapshot.quote).toMatchObject({
+      version: 1,
+      lines: [
+        { id: quote.lines[0].id, kind: 'part', name: '壓縮機', unitPrice: 1800, amount: 1800, authorization: 'unauthorized' },
+        { id: quote.lines[1].id, kind: 'labor', name: '冷凍技師工資', unitPrice: 600, amount: 1200, authorization: 'unauthorized' },
+      ],
+    });
+    expect(frozen.snapshot.charges.map((c: any) => [c.kind, c.name, c.quantity, c.unitPrice, c.amount, c.authorization, c.equipmentLabel])).toEqual([
+      ['part', '壓縮機', 1, 1800, 1800, 'unauthorized', '大冰箱 冰友 BF-200 後場'],
+      ['labor', '冷凍技師工資', 1.5, 600, 900, 'unauthorized', '大冰箱 冰友 BF-200 後場'],
+    ]);
+
+    await authorize(s.counter, wo.id, quote.lines[0].id);
+    const stale = await s.lead.post(`/api/service-sheets/${frozen.id}/sign`, { contentHash: frozen.contentHash, signer });
+    expect(stale.status).toBe(409);
+    expect(await jsonOf(stale)).toEqual({ error: 'sheet_outdated' });
+
+    const refreshed = await freeze(s.lead, wo.id);
+    expect(refreshed.id).toBe(frozen.id);
+    expect(refreshed.contentHash).not.toBe(frozen.contentHash);
+    expect(refreshed.snapshot.charges.map((c: any) => c.authorization)).toEqual(['approved', 'unauthorized']);
+    const signed = await sign(s.lead, refreshed);
+    expect(signed.snapshot.charges[0]).toMatchObject({ authorization: 'approved', quoteLineId: quote.lines[0].id });
+  });
+
+  test('沒有報價：快照的 quote 是 null、沒有收費項目', async () => {
+    const s = await seedVisitScenario(h);
+    const wo = await s.dispatched();
+    const visit = await startVisit(s.lead, wo.id);
+    await recordPart(s.lead, visit.id, s.bigFridge.id, '壓縮機', 1);
+
+    const frozen = await freeze(s.lead, wo.id);
+    expect(frozen.snapshot).toMatchObject({ schemaVersion: 2, quote: null, charges: [] });
   });
 });

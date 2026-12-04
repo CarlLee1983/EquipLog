@@ -161,6 +161,12 @@ async function quoteViewOf(tx: Tx, quote: QuoteRow, version: number): Promise<Qu
   };
 }
 
+/** 工單目前版本的報價（服務單凍結時在呼叫端的交易內讀）；還沒有報價回 null。 */
+export async function currentQuoteIn(tx: Tx, workOrderId: string): Promise<QuoteView | null> {
+  const quote = await findQuoteByWorkOrder(tx, workOrderId);
+  return quote ? quoteViewOf(tx, quote, quote.currentVersion) : null;
+}
+
 /** 讀報價：看全部的角色一律可讀，技師只能讀被指派給自己的工單（報價唯讀）。version 省略即目前版本。 */
 export function getQuote(deps: Deps, providerId: string, viewer: Viewer, workOrderId: string, version?: number): Promise<QuoteView> {
   return withProvider(deps.sql, providerId, async (tx) => {

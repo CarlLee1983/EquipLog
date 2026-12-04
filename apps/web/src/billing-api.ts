@@ -1,0 +1,87 @@
+import { send } from './api';
+
+export type StatementStatus = 'draft' | 'confirmed' | 'posted';
+
+export const STATEMENT_STATUS_LABEL: Record<StatementStatus, string> = { draft: '草稿', confirmed: '已確認', posted: '已入帳' };
+export const BILLING_KIND_LABEL = { part: '用料', labor: '工時', visit_fee: '到場費', other: '其他' } as const;
+
+export interface StatementLine {
+  id: string;
+  workOrderId: string;
+  workOrderNumber: number;
+  sheetVersionId: string;
+  sheetVersionNo: number;
+  kind: keyof typeof BILLING_KIND_LABEL;
+  description: string;
+  equipmentLabel: string | null;
+  serviceDate: string | null;
+  standardAmount: number;
+  receivable: number;
+  note: string | null;
+}
+
+export interface Statement {
+  id: string;
+  number: number;
+  customer: { id: string; brandName: string };
+  period: { start: string; end: string };
+  status: StatementStatus;
+  contentHash: string;
+  pdfFileId: string | null;
+  sites: { siteId: string; siteName: string; siteAddress: string; subtotal: number; lines: StatementLine[] }[];
+  totalReceivable: number;
+}
+
+export interface StatementSummary {
+  id: string;
+  number: number;
+  customerBrandName: string;
+  periodStart: string;
+  periodEnd: string;
+  status: StatementStatus;
+  lineCount: number;
+  totalReceivable: number;
+}
+
+export interface PendingItem {
+  workOrderId: string;
+  workOrderNumber: number;
+  siteName: string;
+  customer: { id: string; brandName: string } | null;
+  reasons: ('customer_pending' | 'unauthorized')[];
+  unauthorizedItems: { id: string; description: string; authorization: string; standardAmount: number }[];
+}
+
+export const PENDING_REASON_LABEL = { customer_pending: '客戶待確認', unauthorized: '有未授權收費項目' } as const;
+
+async function ok(res: Response): Promise<Response> {
+  if (res.ok) return res;
+  const body = await res.json().catch(() => null);
+  throw new Error(body?.error ?? `HTTP ${res.status}`);
+}
+
+export async function fetchStatements(): Promise<StatementSummary[]> {
+  return (await (await ok(await send('GET', '/api/billing/statements'))).json()).statements;
+}
+
+export async function fetchStatement(id: string): Promise<Statement> {
+  return (await (await ok(await send('GET', `/api/billing/statements/${id}`))).json()).statement;
+}
+
+export async function fetchPending(): Promise<PendingItem[]> {
+  return (await (await ok(await send('GET', '/api/billing/pending'))).json()).workOrders;
+}
+
+export async function runDraft(customerId: string, month: string): Promise<Statement> {
+  return (await (await ok(await send('POST', '/api/billing/statements/draft', { customerId, month }))).json()).statement;
+}
+
+export async function confirmStatement(id: string, contentHash: string): Promise<Statement> {
+  return (await (await ok(await send('POST', `/api/billing/statements/${id}/confirm`, { contentHash }))).json()).statement;
+}
+
+export async function postStatement(id: string): Promise<Statement> {
+  return (await (await ok(await send('POST', `/api/billing/statements/${id}/post`, {}))).json()).statement;
+}
+
+export const statementPdfUrl = (id: string) => `/api/billing/statements/${id}/pdf`;

@@ -50,6 +50,7 @@ async function leave(confirmed: boolean) {
       <RouterLink :to="{ name: 'contracts' }">合約</RouterLink>
       <RouterLink :to="{ name: 'maintenance' }">保養範本與排程</RouterLink>
       <RouterLink :to="{ name: 'price-list' }">價目表</RouterLink>
+      <RouterLink :to="{ name: 'billing' }">月結單</RouterLink>
       <RouterLink :to="{ name: 'tech' }">技師（今日指派）</RouterLink>
     </nav>
   </main>

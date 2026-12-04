@@ -80,6 +80,13 @@ export async function latestVersion(tx: Tx, workOrderId: string): Promise<SheetR
   return row ? toSheet(row) : null;
 }
 
+/** 工單最後簽收的版本（版次最大且已簽收）；計費明細從它產生。 */
+export async function latestSignedVersion(tx: Tx, workOrderId: string): Promise<SheetRow | null> {
+  const [row] = await tx`
+    SELECT * FROM service_sheet_versions WHERE work_order_id = ${workOrderId} AND signed_at IS NOT NULL ORDER BY version_no DESC LIMIT 1`;
+  return row ? toSheet(row) : null;
+}
+
 export async function listVersions(tx: Tx, workOrderId: string): Promise<SheetRow[]> {
   const rows = await tx`SELECT * FROM service_sheet_versions WHERE work_order_id = ${workOrderId} ORDER BY version_no`;
   return rows.map(toSheet);

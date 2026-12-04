@@ -3,7 +3,9 @@ import type { Tx } from '../../db/client';
 import { withProvider } from '../../db/tenant';
 import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
+import { regenerateBillingDetails } from '../billing/details';
 import { findFile, readFileBytes, storeGeneratedFile } from '../files/service';
+import { CLOSED_STATUSES } from '../work-orders/status';
 import type { WorkOrderRow } from '../work-orders/repository';
 import { lockWorkOrderForSheet, readableWorkOrder, type Viewer } from '../work-orders/service';
 import type { ObjectStorage } from '../../storage/object-storage';
@@ -11,6 +13,7 @@ import { renderServiceSheetPdf } from './pdf';
 import {
   findVersion,
   insertVersion,
+  latestSignedVersion,
   latestVersion,
   listVersions,
   markSigned,
@@ -83,6 +86,9 @@ export async function refreshAfterEdit(tx: Tx, clock: Clock, actor: Actor, workO
   await syncLatest(tx, clock, actor, workOrder, false);
 }
 
+/** 工單最後簽收的服務單版本（計費明細的來源）；還沒有簽收過的版本回 null。 */
+export const lastSignedSheet = (tx: Tx, workOrderId: string): Promise<SheetRow | null> => latestSignedVersion(tx, workOrderId);
+
 /** 工單最新一版服務單是否已簽收（沒有任何版本算未簽收）。 */
 export async function isLatestSheetSigned(tx: Tx, workOrderId: string): Promise<boolean> {
   return (await latestVersion(tx, workOrderId))?.signed != null;
@@ -145,7 +151,10 @@ export function signServiceSheet(deps: SheetDeps, actor: Actor, sheetId: string,
       before: { signed: false },
       after: { signed: true, versionNo: sheet.versionNo, signerName: input.signer.name, pdfFileId: file.id },
     });
-    return (await findVersion(tx, sheetId))!;
+    const signedSheet = (await findVersion(tx, sheetId))!;
+    // 工單結束後才簽收（完工時記了未簽收理由、或取消後補簽）：計費明細以這個新的最後簽收版本重新產生。
+    if (CLOSED_STATUSES.includes(workOrder.status)) await regenerateBillingDetails(tx, deps.clock, actor.providerId, workOrder, signedSheet);
+    return signedSheet;
   });
 }
 
