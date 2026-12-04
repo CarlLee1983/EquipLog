@@ -17,6 +17,7 @@ export interface StatementLine {
   serviceDate: string | null;
   standardAmount: number;
   receivable: number;
+  reworkWaived: boolean;
   note: string | null;
 }
 
@@ -48,11 +49,11 @@ export interface PendingItem {
   workOrderNumber: number;
   siteName: string;
   customer: { id: string; brandName: string } | null;
-  reasons: ('customer_pending' | 'unauthorized')[];
+  reasons: ('customer_pending' | 'unauthorized' | 'rework_pending')[];
   unauthorizedItems: { id: string; description: string; authorization: string; standardAmount: number }[];
 }
 
-export const PENDING_REASON_LABEL = { customer_pending: '客戶待確認', unauthorized: '有未授權收費項目' } as const;
+export const PENDING_REASON_LABEL = { customer_pending: '客戶待確認', unauthorized: '有未授權收費項目', rework_pending: '疑似回修待判定' } as const;
 
 async function ok(res: Response): Promise<Response> {
   if (res.ok) return res;

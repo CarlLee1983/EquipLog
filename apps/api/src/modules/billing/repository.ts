@@ -34,6 +34,8 @@ export interface DetailRow {
   contractId: string | null;
   covered: boolean;
   receivable: number;
+  /** 回修判定把這一列標為「不收費（回修保固）」；與合約涵蓋各自獨立，任一為真應收就是 0。 */
+  reworkWaived: boolean;
   warrantyExpiresOn: string | null;
   quoteLineId: string;
   authorization: AuthorizationStatus;
@@ -67,7 +69,7 @@ export interface StatementRow {
 const DETAIL_COLUMNS = `id, work_order_id, work_order_number, source_kind, source_id, sheet_version_id, sheet_version_no, site_id, site_name,
   site_address, customer_id, to_char(billed_on, 'YYYY-MM-DD') AS billed_on, visit_id, equipment_id, equipment_label,
   to_char(service_date, 'YYYY-MM-DD') AS service_date, description, quantity, unit, unit_price, standard_amount, contract_id, covered,
-  receivable, to_char(warranty_expires_on, 'YYYY-MM-DD') AS warranty_expires_on, quote_line_id, authorization_status, status,
+  receivable, rework_waived, to_char(warranty_expires_on, 'YYYY-MM-DD') AS warranty_expires_on, quote_line_id, authorization_status, status,
   statement_id, created_at`;
 
 const toDetail = (row: Record<string, any>): DetailRow => ({
@@ -95,6 +97,7 @@ const toDetail = (row: Record<string, any>): DetailRow => ({
   contractId: row.contract_id,
   covered: row.covered,
   receivable: row.receivable,
+  reworkWaived: row.rework_waived,
   warrantyExpiresOn: row.warranty_expires_on,
   quoteLineId: row.quote_line_id,
   authorization: row.authorization_status,
@@ -133,19 +136,19 @@ export async function upsertDetail(tx: Tx, d: NewDetail): Promise<void> {
   await tx`
     INSERT INTO billing_details (provider_id, work_order_id, work_order_number, source_kind, source_id, sheet_version_id, sheet_version_no,
       site_id, site_name, site_address, customer_id, billed_on, visit_id, equipment_id, equipment_label, service_date, description,
-      quantity, unit, unit_price, standard_amount, contract_id, covered, receivable, warranty_expires_on, quote_line_id,
+      quantity, unit, unit_price, standard_amount, contract_id, covered, receivable, rework_waived, warranty_expires_on, quote_line_id,
       authorization_status, created_at)
     VALUES (${d.providerId}, ${d.workOrderId}, ${d.workOrderNumber}, ${d.sourceKind}, ${d.sourceId}, ${d.sheetVersionId}, ${d.sheetVersionNo},
       ${d.siteId}, ${d.siteName}, ${d.siteAddress}, ${d.customerId}, ${d.billedOn}, ${d.visitId}, ${d.equipmentId}, ${d.equipmentLabel},
       ${d.serviceDate}, ${d.description}, ${d.quantity}, ${d.unit}, ${d.unitPrice}, ${d.standardAmount}, ${d.contractId}, ${d.covered},
-      ${d.receivable}, ${d.warrantyExpiresOn}, ${d.quoteLineId}, ${d.authorization}, ${d.createdAt})
+      ${d.receivable}, ${d.reworkWaived}, ${d.warrantyExpiresOn}, ${d.quoteLineId}, ${d.authorization}, ${d.createdAt})
     ON CONFLICT (work_order_id, source_kind, source_id) DO UPDATE SET
       work_order_number = EXCLUDED.work_order_number, sheet_version_id = EXCLUDED.sheet_version_id, sheet_version_no = EXCLUDED.sheet_version_no,
       site_id = EXCLUDED.site_id, site_name = EXCLUDED.site_name, site_address = EXCLUDED.site_address, customer_id = EXCLUDED.customer_id,
       billed_on = EXCLUDED.billed_on, visit_id = EXCLUDED.visit_id, equipment_id = EXCLUDED.equipment_id,
       equipment_label = EXCLUDED.equipment_label, service_date = EXCLUDED.service_date, description = EXCLUDED.description,
       quantity = EXCLUDED.quantity, unit = EXCLUDED.unit, unit_price = EXCLUDED.unit_price, standard_amount = EXCLUDED.standard_amount,
-      contract_id = EXCLUDED.contract_id, covered = EXCLUDED.covered, receivable = EXCLUDED.receivable,
+      contract_id = EXCLUDED.contract_id, covered = EXCLUDED.covered, receivable = EXCLUDED.receivable, rework_waived = EXCLUDED.rework_waived,
       warranty_expires_on = EXCLUDED.warranty_expires_on, quote_line_id = EXCLUDED.quote_line_id,
       authorization_status = EXCLUDED.authorization_status
     WHERE billing_details.status = 'unbilled'`;
@@ -156,6 +159,20 @@ export async function deleteUnbilledExcept(tx: Tx, workOrderId: string, keep: st
   await tx`
     DELETE FROM billing_details
     WHERE work_order_id = ${workOrderId} AND status = 'unbilled' AND (source_kind || ':' || source_id) <> ALL(${tx.array(keep, 'TEXT')}::text[])`;
+}
+
+/**
+ * 回修判定落在這張工單未列月結的明細上：waivedKeys 內的列（`種類:來源識別碼`）標不收費、應收 0，其餘列還原；
+ * waivedKeys 為 null 表示每一列都不收費。
+ */
+export async function applyReworkWaiver(tx: Tx, workOrderId: string, waivedKeys: string[] | null): Promise<void> {
+  await tx`
+    UPDATE billing_details d SET rework_waived = w.waived, receivable = CASE WHEN d.covered OR w.waived THEN 0 ELSE d.standard_amount END
+    FROM (
+      SELECT id, ${waivedKeys === null}::boolean OR (source_kind || ':' || source_id) = ANY(${tx.array(waivedKeys ?? [], 'TEXT')}::text[]) AS waived
+      FROM billing_details WHERE work_order_id = ${workOrderId} AND status = 'unbilled'
+    ) w
+    WHERE d.id = w.id`;
 }
 
 export async function hasLockedDetails(tx: Tx, workOrderId: string): Promise<boolean> {

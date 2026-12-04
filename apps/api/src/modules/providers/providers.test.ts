@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test';
 import { createHarness, type Harness } from '../../../test/support/harness';
+import { setupProvider } from '../../../test/support/intake-fixtures';
 import { testAdminUrl } from '../../../test/support/env';
 import { EmailTakenError, createProviderWithOwner } from './service';
 
@@ -101,5 +102,57 @@ describe('管理指令 bun src/cli/admin.ts create-provider', () => {
     const result = await runAdmin(['create-provider', '--name', '甲']);
     expect(result.code).not.toBe(0);
     expect(result.stderr).toContain('--owner-email');
+  });
+});
+
+describe('維保商設定：回修提示天數', () => {
+  test('負責人可讀可改，預設 90 天；改動進操作紀錄，沒有變更不重複記錄', async () => {
+    const s = await setupProvider(h);
+
+    const initial = await s.ownerClient.get('/api/providers/settings');
+    expect([initial.status, await initial.json()]).toEqual([200, { settings: { reworkWindowDays: 90 } }]);
+
+    const updated = await s.ownerClient.request('PUT', '/api/providers/settings', { reworkWindowDays: 30 });
+    expect([updated.status, await updated.json()]).toEqual([200, { settings: { reworkWindowDays: 30 } }]);
+    await s.ownerClient.request('PUT', '/api/providers/settings', { reworkWindowDays: 30 });
+
+    const [row] = await h.admin`SELECT rework_window_days, name FROM providers WHERE id = ${s.provider.id}`;
+    expect(row).toMatchObject({ rework_window_days: 30, name: 'A 冷凍' });
+    const { entries } = (await (await s.ownerClient.get('/api/operation-log')).json()) as { entries: unknown[] };
+    expect(entries).toMatchObject([
+      { action: 'provider.settings_updated', targetId: s.provider.id, before: { reworkWindowDays: 90 }, after: { reworkWindowDays: 30 } },
+    ]);
+  });
+
+  test('只有負責人：櫃檯 403、未登入 401；天數須是 1 到 3650 的整數', async () => {
+    const s = await setupProvider(h);
+
+    expect((await s.counter.get('/api/providers/settings')).status).toBe(403);
+    expect((await s.counter.request('PUT', '/api/providers/settings', { reworkWindowDays: 30 })).status).toBe(403);
+    expect((await h.anonymous().get('/api/providers/settings')).status).toBe(401);
+    for (const reworkWindowDays of [0, -1, 3651, 1.5, '30']) {
+      expect((await s.ownerClient.request('PUT', '/api/providers/settings', { reworkWindowDays })).status).toBe(400);
+    }
+    expect((await s.ownerClient.request('PUT', '/api/providers/settings', { reworkWindowDays: 30, name: '改名' })).status).toBe(400);
+    const [row] = await h.admin`SELECT rework_window_days FROM providers WHERE id = ${s.provider.id}`;
+    expect(row.rework_window_days).toBe(90);
+  });
+
+  test('app 角色只能改自己維保商的回修天數：別家的列與其他欄位都寫不進去', async () => {
+    const a = await h.createProvider('A');
+    const b = await h.createProvider('B');
+    const crossTenant = await h.sql.begin(async (tx) => {
+      await tx`SELECT set_config('app.provider_id', ${a.provider.id}, true)`;
+      return tx`UPDATE providers SET rework_window_days = 7 WHERE id = ${b.provider.id}`;
+    });
+    expect(crossTenant.count).toBe(0);
+    await expect(
+      h.sql.begin(async (tx) => {
+        await tx`SELECT set_config('app.provider_id', ${a.provider.id}, true)`;
+        await tx`UPDATE providers SET name = '改名' WHERE id = ${a.provider.id}`;
+      }),
+    ).rejects.toThrow();
+    const rows = await h.admin`SELECT name, rework_window_days FROM providers ORDER BY name`;
+    expect(rows.map((r: any) => [r.name, r.rework_window_days])).toEqual([['A', 90], ['B', 90]]);
   });
 });
