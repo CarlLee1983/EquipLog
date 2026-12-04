@@ -20,6 +20,7 @@ apps/api/                    Bun + Hono
   test/support/              測試輔助（harness、clock、env）
   test/db/                   跨模組的資料庫層測試（RLS、migration）
 apps/web/                    Vue 3 + Vite（src/views、src/router.ts、src/api.ts、src/session.ts）
+apps/e2e/                    Playwright 端對端測試（自己的資料庫與埠，見下方「端對端測試」）
 ```
 
 ## 新增一個領域模組
@@ -111,6 +112,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | 管理指令 | `bun run admin create-provider --name ... --owner-email ... --owner-name ...`（密碼用 `OWNER_PASSWORD`） |
 | web 開發伺服器 | `bun run --cwd apps/web dev` |
 | web 建置 | `bun run --cwd apps/web build` |
+| 端對端測試（Playwright） | `bun run e2e`（需要 postgres、minio 容器已起） |
 
 ### 改哪裡跑什麼
 
@@ -120,6 +122,8 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/auth`、`modules/providers` | `bun run test`（`auth.test.ts`、`roles.test.ts`、`providers.test.ts`） |
 | `modules/accounts`、`modules/audit` | `bun run test`（`accounts.test.ts`、`audit.test.ts`，另跑 `test/db/migrations.test.ts`） |
 | `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
+| `modules/work-orders`、`modules/search`、`apps/web/src/views/IntakeView.vue` 與接單相關的 views | `work-orders.test.ts`、`search.test.ts`，再跑全部；改接單畫面另跑 `bun run e2e`（`intake.spec.ts`） |
+| `apps/e2e` | `bun run e2e`、`bun run --cwd apps/e2e typecheck` |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -129,6 +133,18 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 檔案走 `modules/files`：`PUT /api/files/:id`（id 由呼叫端產生，同 id 同內容重送冪等）、`GET /api/files/:id/url`（權限檢查後簽發 5 分鐘有效的簽名網址）。其他模組要引用檔案（照片、憑證、PDF）時存檔案 id，驗證存在用 `files/service.ts` 的 `findFile(tx, id)`，不要自己拼物件路徑。
 - 物件路徑 `<維保商 id>/files/<檔案 id>`；儲存桶不開放匿名讀取。簽名涵蓋主機名，所以簽名用 `S3_PUBLIC_ENDPOINT`（瀏覽器連得到的位址），上傳用 `S3_ENDPOINT`（容器內位址）；沒設 `S3_PUBLIC_ENDPOINT` 時兩者相同。
 - 測試用 `client.upload('PUT', path, bytes, contentType)` 送原始位元組；測試連 `127.0.0.1:59000` 的 `equiplog` 桶（`test/support/env.ts` 的 `testS3`）。
+
+## 工單與接單搜尋（#19）
+
+- 工單 `modules/work-orders`（表 work_orders、work_order_calls、work_order_equipment、work_order_assignments）。建立時存據點、客戶、報修人、現場聯絡人的**快照**，之後據點改址／改客戶、聯絡人異動都不影響舊工單；客戶快照為 NULL 即「客戶待確認」。狀態與類型代碼在 `work-orders/status.ts`，migration 的 CHECK 與其一致（有測試對照）。完工、取消、到場等狀態轉換是後續的票，要用 `completed_at`（完工時間，回修提示與月結歸期都讀它）。
+- 搜尋 `modules/search`：`GET /api/search?q=清水 冰箱`。比對規則在資料庫的 `app_search_normalize`、`app_equipment_matches`（t019_02）；搜尋是跨據點、聯絡人、設備的讀取模型，所以 search 的 repository 直接讀那幾張表，其他模組不要照做。
+- 回修提示的天數讀 `providers.rework_window_days`（預設 90，目前只能用擁有者連線改），邊界以注入的時鐘計算：完工時間在「現在 − N 天」（含）之後就提示。
+- 其他模組要在搜尋或履歷中讀工單，用 `work-orders/service.ts` 匯出的 `findOpenWorkOrders`、`findLatestWorkOrders`、`findReworkHints`（接收 tx，同 `findFile`）。
+
+## 端對端測試（Playwright，#19）
+
+- `bun run e2e`（在 repo 根目錄；等同 `cd apps/e2e && bun run test`）。`playwright.config.ts` 會先 `bun seed.ts` 重建本 worktree 專用的資料庫 `equiplog_e2e_<目錄名>_<雜湊>` 並灌入「好食堂清水店」情境，再啟動只聽 127.0.0.1 的 API（`api-server.ts`）與 vite 開發伺服器；埠由路徑雜湊決定（40000–49999），可用 `E2E_API_PORT`、`E2E_WEB_PORT` 覆寫。
+- 瀏覽器用 Playwright 內建的 chromium（`bunx playwright install chromium`）；`bun run test` 不會跑 e2e。
 
 ## 部署與環境備註
 
