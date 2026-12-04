@@ -60,6 +60,7 @@ export class VisitError extends Error {
 type Deps = Pick<AuthDeps, 'sql' | 'clock'>;
 type Actor = { providerId: string; accountId: string };
 
+export { reassignEquipment as reassignVisitEquipment } from './repository';
 export type { InspectionRow, LaborRow, PartRow, VisitRow } from './repository';
 
 export interface VisitTechnician {

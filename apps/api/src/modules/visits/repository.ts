@@ -262,3 +262,24 @@ export async function laborOfEquipment(tx: Tx, equipmentId: string): Promise<Lab
   const rows = await tx`SELECT *, hours::float8 AS hours FROM visit_labor WHERE equipment_id = ${equipmentId} ORDER BY created_at, account_id`;
   return rows.map(toLabor);
 }
+
+export interface ReassignedVisitRecords {
+  inspections: number;
+  parts: number;
+  labor: number;
+}
+
+/**
+ * 設備合併：檢查、用料、工時改指向保留的設備。工時的主鍵含設備，同一次到場、同一位技師兩台都記過時把工時相加
+ * （相加超過單列上限會違反資料表 CHECK，由呼叫端轉成錯誤）。
+ */
+export async function reassignEquipment(tx: Tx, fromId: string, toId: string): Promise<ReassignedVisitRecords> {
+  const inspections = await tx`UPDATE visit_inspections SET equipment_id = ${toId} WHERE equipment_id = ${fromId} RETURNING id`;
+  const parts = await tx`UPDATE visit_parts SET equipment_id = ${toId} WHERE equipment_id = ${fromId} RETURNING id`;
+  await tx`
+    INSERT INTO visit_labor (provider_id, visit_id, equipment_id, account_id, hours, created_by, created_at)
+    SELECT provider_id, visit_id, ${toId}, account_id, hours, created_by, created_at FROM visit_labor WHERE equipment_id = ${fromId}
+    ON CONFLICT (visit_id, equipment_id, account_id) DO UPDATE SET hours = visit_labor.hours + EXCLUDED.hours`;
+  const labor = await tx`DELETE FROM visit_labor WHERE equipment_id = ${fromId} RETURNING visit_id`;
+  return { inspections: inspections.length, parts: parts.length, labor: labor.length };
+}

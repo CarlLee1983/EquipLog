@@ -139,3 +139,13 @@ export async function listSchedules(tx: Tx, contractId?: string): Promise<Schedu
     ORDER BY s.seq`;
   return rows.map(toSchedule);
 }
+
+/** 設備合併：排程內被合併的設備改指向保留的設備（同一個排程已有保留設備的，捨棄重複的那列）；回傳處理的列數。 */
+export async function reassignScheduleEquipment(tx: Tx, fromId: string, toId: string): Promise<number> {
+  await tx`
+    DELETE FROM maintenance_schedule_equipment f
+    WHERE f.equipment_id = ${fromId}
+      AND EXISTS (SELECT 1 FROM maintenance_schedule_equipment t WHERE t.schedule_id = f.schedule_id AND t.equipment_id = ${toId})`;
+  const rows = await tx`UPDATE maintenance_schedule_equipment SET equipment_id = ${toId} WHERE equipment_id = ${fromId} RETURNING schedule_id`;
+  return rows.length;
+}
