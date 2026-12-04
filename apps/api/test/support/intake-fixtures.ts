@@ -12,7 +12,7 @@ export async function setupProvider(h: Harness, name = 'A 冷凍') {
   const counter = await h.signIn(counterAccount);
   const ownerClient = await h.signIn(owner);
   const technicianAccount = await h.createAccount(provider, { name: '陳師傅', roles: ['technician'] });
-  return { provider, ownerClient, counter, counterAccount, technicianAccount };
+  return { provider, owner, ownerClient, counter, counterAccount, technicianAccount };
 }
 
 export async function createCategory(owner: TestClient, name: string): Promise<string> {

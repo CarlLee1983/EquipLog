@@ -118,11 +118,12 @@ async function viewOf(tx: Tx, id: string): Promise<WorkOrderView> {
 
 const isOpen = (status: WorkOrderStatus) => !CLOSED_STATUSES.includes(status);
 
-async function loadSiteContext(
-  deps: Deps,
-  providerId: string,
-  siteId: string,
-): Promise<{ site: SiteView; customer: CustomerView | null }> {
+export interface SiteContext {
+  site: SiteView;
+  customer: CustomerView | null;
+}
+
+export async function loadSiteContext(deps: Deps, providerId: string, siteId: string): Promise<SiteContext> {
   try {
     const site = await getSite(deps, providerId, siteId);
     const customer = site.customerId === null ? null : await getCustomer(deps, providerId, site.customerId);
@@ -132,7 +133,7 @@ async function loadSiteContext(
   }
 }
 
-function resolvePerson(input: PersonInput | null, context: { site: SiteView; customer: CustomerView | null }): PersonSnapshot | null {
+export function resolvePerson(input: PersonInput | null, context: SiteContext): PersonSnapshot | null {
   if (input === null) return null;
   if (!('contactId' in input)) return { name: input.name, phone: input.phone, role: input.role };
   const contact = [...context.site.contacts, ...(context.customer?.contacts ?? [])].find((c) => c.id === input.contactId);
@@ -350,6 +351,18 @@ export async function lockWorkOrderForVisit(tx: Tx, accountId: string, id: strin
   if (current.status !== 'dispatched') return current;
   await updateStatus(tx, id, 'in_progress');
   return { ...current, status: 'in_progress' };
+}
+
+/**
+ * 寫入報價或授權前呼叫：鎖住工單（同一工單的報價寫入因此排隊），已完工或取消回 work_order_closed。
+ * 帶 assignedTo 時帳號須被指派到這張工單，否則回 not_assigned（技師只能在自己的工單上動作）。
+ */
+export async function lockOpenWorkOrder(tx: Tx, id: string, assignedTo?: string): Promise<WorkOrderRow> {
+  const current = await lockWorkOrder(tx, id);
+  if (!current) throw new WorkOrderError('work_order_not_found');
+  if (assignedTo !== undefined && !(await isAssigned(tx, assignedTo, id))) throw new WorkOrderError('not_assigned');
+  if (!isOpen(current.status)) throw new WorkOrderError('work_order_closed');
+  return current;
 }
 
 /** 工單上被指派的帳號（主責與協助）。 */

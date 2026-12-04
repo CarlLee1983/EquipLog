@@ -238,6 +238,7 @@ onMounted(async () => {
               @click="active = indexOfKey(`wo-${w.id}`); activate(items[active])"
             >
               未結工單 #{{ w.number }}（{{ STATUS_LABEL[w.status] ?? w.status }}）：{{ w.reportedText }} ｜ 掛到這張工單
+              ｜ <RouterLink :to="{ name: 'quote', params: { id: w.id } }" @click.stop>報價</RouterLink>
             </li>
             <li
               v-for="e in site.equipment"
