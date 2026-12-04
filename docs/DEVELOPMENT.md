@@ -120,6 +120,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/auth`、`modules/providers` | `bun run test`（`auth.test.ts`、`roles.test.ts`、`providers.test.ts`） |
 | `modules/accounts`、`modules/audit` | `bun run test`（`accounts.test.ts`、`audit.test.ts`，另跑 `test/db/migrations.test.ts`） |
 | `modules/files`、`modules/equipment`、`src/storage` | 兩個模組的 `*.test.ts`（需要 MinIO：`docker compose up -d --wait postgres minio`），再跑全部 |
+| `modules/contracts`、`migrations/t024_*` | `contracts.test.ts`（需要 btree_gist：標準 Postgres 映像已含），再跑全部 |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -129,6 +130,13 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 - 檔案走 `modules/files`：`PUT /api/files/:id`（id 由呼叫端產生，同 id 同內容重送冪等）、`GET /api/files/:id/url`（權限檢查後簽發 5 分鐘有效的簽名網址）。其他模組要引用檔案（照片、憑證、PDF）時存檔案 id，驗證存在用 `files/service.ts` 的 `findFile(tx, id)`，不要自己拼物件路徑。
 - 物件路徑 `<維保商 id>/files/<檔案 id>`；儲存桶不開放匿名讀取。簽名涵蓋主機名，所以簽名用 `S3_PUBLIC_ENDPOINT`（瀏覽器連得到的位址），上傳用 `S3_ENDPOINT`（容器內位址）；沒設 `S3_PUBLIC_ENDPOINT` 時兩者相同。
 - 測試用 `client.upload('PUT', path, bytes, contentType)` 送原始位元組；測試連 `127.0.0.1:59000` 的 `equiplog` 桶（`test/support/env.ts` 的 `testS3`）。
+
+## 合約與涵蓋（#24）
+
+- 模組 `modules/contracts`，路由 `/api/contracts`：建立、修改、續約（`POST /:id/renew`）限負責人；讀取與涵蓋查詢（`GET /coverage?equipmentId=&date=`）開放櫃檯、對帳人員（負責人通過所有 `requireRole`），技師 403。
+- 設備清單內的設備必須目前在該客戶的據點；「某設備在某日適用哪份合約」在自己的交易內用 `contracts/service.ts` 的 `coverageOn(tx, equipmentId, 'YYYY-MM-DD')`（回合約與工資／料件／到場費涵蓋，沒有回 null）。
+- 同一台設備有效期間不重疊由 `contract_equipment` 的排除約束保證（`coverage` 是合約起訖日與換客戶日交集後的 daterange，由程式維護）；約束為 DEFERRABLE，交易內寫完先查重疊回報設備，並行衝突在 COMMIT 由資料庫擋下，兩者都回 409 `equipment_overlap`。
+- **設備換到其他客戶（搬店，#25）必須在同一個交易內呼叫 `endCoverageOnMove(tx, clock, actor, { equipmentId, newCustomerId, movedOn })`**：該日起（含）不再涵蓋、之前不變，並寫操作紀錄；新據點客戶待確認時 `newCustomerId` 為 null；搬到同一客戶的其他據點不受影響。
 
 ## 部署與環境備註
 
