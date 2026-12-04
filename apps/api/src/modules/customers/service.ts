@@ -27,6 +27,7 @@ import {
 } from './repository';
 
 export { lockSite } from './repository';
+export { findCustomer as findCustomerIn, findSite as findSiteIn } from './repository';
 export type { ContactOwner, ContactRow } from './repository';
 
 /** 結帳日 31 即月底（當月沒有該日時也取月底）；客戶未指定時的預設值。 */

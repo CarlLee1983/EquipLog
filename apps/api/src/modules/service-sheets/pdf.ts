@@ -1,27 +1,6 @@
-import fontkit from '@pdf-lib/fontkit';
-import { PDFDocument, rgb, type PDFFont, type PDFPage } from 'pdf-lib';
+import { createPdfWriter, formatTime } from '../../pdf/writer';
 import type { SignedInfo } from './repository';
-import type { SheetSnapshot, SnapshotEquipment } from './snapshot';
-
-const FONT_PATH = new URL('../../../assets/fonts/NotoSansTC-Regular.ttf', import.meta.url);
-const A4: [number, number] = [595.28, 841.89];
-const MARGIN = 48;
-const BODY_SIZE = 10;
-const LINE_HEIGHT = 15;
-
-let fontBytes: Promise<Uint8Array> | undefined;
-const loadFont = () => (fontBytes ??= Bun.file(FONT_PATH).bytes());
-
-const taipeiTime = new Intl.DateTimeFormat('sv-SE', {
-  timeZone: 'Asia/Taipei',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-});
-const formatTime = (value: string | Date) => taipeiTime.format(new Date(value));
+import { equipmentLabel, type SheetSnapshot } from './snapshot';
 
 export interface SheetPdfMeta {
   versionNo: number;
@@ -30,20 +9,9 @@ export interface SheetPdfMeta {
   signed: Pick<SignedInfo, 'signedAt' | 'signer'> | null;
 }
 
-const equipmentLabel = (equipment: SnapshotEquipment | undefined, id: string) =>
-  [equipment?.aliases[0], equipment?.brand, equipment?.model, equipment?.location].filter(Boolean).join(' ') || id.slice(0, 8);
-
 /** 把服務單版本的凍結內容印成 A4 PDF；內容只來自快照，不讀任何現況資料（所以補印不會套用現價）。 */
 export async function renderServiceSheetPdf(snapshot: SheetSnapshot, meta: SheetPdfMeta): Promise<Uint8Array> {
-  const doc = await PDFDocument.create({ updateMetadata: false });
-  doc.registerFontkit(fontkit);
-  const font = await doc.embedFont(await loadFont(), { subset: true });
-  doc.setTitle(`服務單 #${snapshot.workOrder.number} 第 ${meta.versionNo} 版`);
-  doc.setProducer('巡機簿');
-  doc.setCreationDate(meta.generatedAt);
-  doc.setModificationDate(meta.generatedAt);
-
-  const writer = new Writer(doc, font);
+  const { doc, writer } = await createPdfWriter(`服務單 #${snapshot.workOrder.number} 第 ${meta.versionNo} 版`, meta.generatedAt);
   const { workOrder } = snapshot;
   const labelOf = (id: string) =>
     equipmentLabel(
@@ -88,54 +56,4 @@ export async function renderServiceSheetPdf(snapshot: SheetSnapshot, meta: Sheet
     writer.line('尚未簽收', 11);
   }
   return doc.save();
-}
-
-/** 由上往下排字，逐字量寬折行，頁面用完自動換頁。 */
-class Writer {
-  private page: PDFPage;
-  private y: number;
-
-  constructor(
-    private readonly doc: PDFDocument,
-    private readonly font: PDFFont,
-  ) {
-    this.page = this.newPage();
-    this.y = A4[1] - MARGIN;
-  }
-
-  private newPage(): PDFPage {
-    return this.doc.addPage(A4);
-  }
-
-  gap(): void {
-    this.y -= LINE_HEIGHT / 2;
-  }
-
-  line(text: string, size = BODY_SIZE): void {
-    const maxWidth = A4[0] - MARGIN * 2;
-    for (const row of this.wrap(text, size, maxWidth)) {
-      const height = Math.max(LINE_HEIGHT, size * 1.4);
-      if (this.y - height < MARGIN) {
-        this.page = this.newPage();
-        this.y = A4[1] - MARGIN;
-      }
-      this.y -= height;
-      this.page.drawText(row, { x: MARGIN, y: this.y, size, font: this.font, color: rgb(0, 0, 0) });
-    }
-  }
-
-  private wrap(text: string, size: number, maxWidth: number): string[] {
-    const rows: string[] = [];
-    let current = '';
-    for (const char of text) {
-      if (current !== '' && this.font.widthOfTextAtSize(current + char, size) > maxWidth) {
-        rows.push(current);
-        current = char;
-      } else {
-        current += char;
-      }
-    }
-    rows.push(current);
-    return rows;
-  }
 }

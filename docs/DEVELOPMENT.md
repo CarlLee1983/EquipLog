@@ -131,6 +131,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 | `modules/price-list`、`modules/quotes`、`migrations/t023_*`、`apps/web/src/views/QuoteView.vue` | `price-list.test.ts`、`quotes.test.ts`（授權憑證用到 MinIO），再跑全部；動到 `work-orders/service.ts` 的 `lockOpenWorkOrder` 或聯絡人解析也要跑 `work-orders.test.ts` |
 
 | `modules/service-sheets`、`modules/work-orders/lifecycle.ts`、`migrations/t021_*`、`assets/fonts` | `service-sheets.test.ts`、`lifecycle.test.ts`（需要 MinIO），再跑全部；動到 `modules/visits` 的寫入也要跑 `visits.test.ts` |
+| `modules/billing`、`modules/service-sheets/charges.ts`、`migrations/t026_*`、`apps/web/src/views/BillingView.vue`、`src/pdf` | `billing.test.ts`、`period.test.ts`、`charges.test.ts`、`service-sheets.test.ts`（需要 MinIO），再跑全部；動到 `work-orders/lifecycle.ts` 的完工／取消也要跑 `lifecycle.test.ts` |
 | 新領域模組 | 該模組的 `*.test.ts`（bun test 自動發現 `src` 與 `test` 下所有 `*.test.ts`），再跑全部 |
 | `apps/web` | `bun run typecheck` 與 `bun run --cwd apps/web build` |
 | `compose.yaml`、Dockerfile | 照 README 完整啟動一次並登入驗證 |
@@ -189,7 +190,7 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 ## 服務單與工單狀態（#21）
 
-- 模組 `modules/service-sheets`（表 service_sheet_versions）：版本內容是凍結的 JSON 快照（據點／客戶快照、報修、所有到場的檢查／用料／工時，結構見 `snapshot.ts`，#23 的報價與收費項目加進來時擴充並把 `schemaVersion` 加一）。`POST /api/work-orders/:id/service-sheets`（被指派的技師）建第一版或刷新未簽收版本；`POST /api/service-sheets/:id/sign` 帶看到的 `contentHash` 與簽收人，凍結 PDF 後一次寫入；`GET /api/service-sheets/:id/pdf` 補印（已簽收的回簽收當時存的檔案，未簽收的即時印出）。
+- 模組 `modules/service-sheets`（表 service_sheet_versions）：版本內容是凍結的 JSON 快照（據點／客戶快照、報修、所有到場的檢查／用料／工時、凍結當下的報價與收費項目，結構見 `snapshot.ts`、`charges.ts`；再擴充內容時把 `schemaVersion` 加一，目前是 2）。`POST /api/work-orders/:id/service-sheets`（被指派的技師）建第一版或刷新未簽收版本；`POST /api/service-sheets/:id/sign` 帶看到的 `contentHash` 與簽收人，凍結 PDF 後一次寫入；`GET /api/service-sheets/:id/pdf` 補印（已簽收的回簽收當時存的檔案，未簽收的即時印出）。
 - 已簽收的版本不可變（資料庫 trigger 擋 UPDATE／DELETE）。到場內容（visits 模組的五個寫入）修改後，只要工單已有版本，就在同一交易呼叫 `service-sheets/service.ts` 的 `refreshAfterEdit`：最新版未簽收就就地更新，已簽收就開下一版並寫操作紀錄 `service_sheet.revised_after_signing`。**新增任何會改變到場內容的寫入，也要呼叫它。**
 - PDF 用 pdf-lib 與內嵌的 Noto Sans TC（`apps/api/assets/fonts`，SIL OFL）；測試用 `unpdf` 取出文字。
 - 工單狀態轉換在 `work-orders/lifecycle.ts`：暫停（`POST /:id/hold`，處理中才行，帶原因、責任人、追蹤日）、恢復（`/resume`，或新增到場即視同恢復）、完工（`/complete`，最後服務單須已簽收，否則要帶 `unsignedReason`）、取消（`/cancel`，必填原因，到場後仍可）。待料／待回訪清單 `GET /api/work-orders/holds`。Web：`/work-orders`（櫃檯）、技師頁 `/tech` 的服務單面板。
@@ -198,3 +199,12 @@ docker compose up -d --wait postgres minio     # 冪等；所有 worktree 共用
 
 - MinIO 官方映像已不再發布到 Docker Hub / quay.io，compose 使用 `bitnamilegacy/minio:2025.5.24`（內建 mc，`MINIO_DEFAULT_BUCKETS` 啟動即建桶 `equiplog`）。換映像時只改 compose.yaml。
 - 開發用密碼只是 compose 與 `src/config.ts` 的本機預設；`NODE_ENV=production` 時缺少資料庫環境變數會直接啟動失敗。
+
+## 計費明細與月結單（#26）
+
+- 模組 `modules/billing`（掛在 `/api/billing`，全部限對帳人員與負責人）；表 billing_details、statements（migration t026_01）。計費明細在**完工或取消的同一個交易**由 `work-orders/lifecycle.ts` 呼叫 `billing/details.ts` 的 `regenerateBillingDetails` 產生，來源是工單**最後簽收的服務單版本**的快照（`charges`）；工單結束後才簽收（完工時記了未簽收理由、或取消後補簽）時由 `service-sheets/service.ts` 的簽收再呼叫一次。唯一鍵是工單＋來源紀錄（`source_kind`＋`source_id`），重跑以此覆蓋（少的刪、多的補、相同的更新）；已有列月結的明細時整張工單不再改動。
+- 收費項目（`service-sheets/charges.ts` 的 `deriveCharges`，純函式）：用料依名稱對報價的料件項目、工時取報價第一個工資項目（單價每小時、每列四捨五入）、到場費每次到場一筆取報價第一個到場費項目、報價的「其他」項目照收；報價裡沒有對應項目的紀錄沒有價格、不列為收費項目；沒有任何到場（到場前取消）一筆都不產生。
+- 涵蓋：依來源紀錄的到場日（台北日期）與設備查 `contracts/service.ts` 的 `coverageOn`，對應工資／料件／到場費三個開關；「其他」項目與沒有設備的到場費不涵蓋。涵蓋的列標準金額照列、應收 0。規格故事 48：涵蓋（應收 0）的項目不算未授權（`details.ts` 的 `isUnauthorized`）。
+- 歸戶與歸期：客戶取工單建立時的快照，客戶待確認的工單看據點目前的客戶（之後補上客戶就進得了月結）；期別由完工日（取消日）與客戶結帳日（`period.ts`，31 = 月底）決定。月結單草稿 `POST /api/billing/statements/draft {customerId, month}`（month 是結帳日落在的那個月，同客戶同期別只有一張、可重跑）；確認 `/confirm {contentHash}`（重算後內容須與看到的相同，否則 409 `statement_outdated`）凍結 PDF、各列變「已列月結」；`/post` 整張入帳。有未授權（含客戶不同意）收費項目、客戶待確認的工單整張排除，列在 `GET /api/billing/pending`。
+- 授權之後才記的話：快照裡的授權狀態是凍結當下的，工單簽收後又記授權要重新凍結並簽收，計費明細才會反映；工單結束後 `lockOpenWorkOrder` 不再接受報價與授權，所以未授權的結束工單目前沒有補救路徑（見 decisions）。
+- PDF 共用寫字器在 `src/pdf/writer.ts`（服務單與月結單共用）。

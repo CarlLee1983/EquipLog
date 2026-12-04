@@ -4,7 +4,8 @@ import { withProvider } from '../../db/tenant';
 import { listAccountsIn } from '../accounts/service';
 import { recordOperation } from '../audit/service';
 import type { AuthDeps } from '../auth/service';
-import { isLatestSheetSigned } from '../service-sheets/service';
+import { regenerateBillingDetails } from '../billing/details';
+import { isLatestSheetSigned, lastSignedSheet } from '../service-sheets/service';
 import {
   clearHold,
   isAssigned,
@@ -94,6 +95,13 @@ export async function resumeOnVisit(tx: Tx, clock: Clock, actor: Pick<LifecycleA
   if (current.status === 'on_hold') await resume(tx, clock, actor, current);
 }
 
+/** 完工或取消後在同一個交易內從最後簽收的服務單版本產生計費明細（規格「計費規則」），回傳結束後的工單。 */
+async function closeWithBilling(tx: Tx, clock: Clock, providerId: string, id: string): Promise<WorkOrderView> {
+  const closed = await viewOf(tx, id);
+  await regenerateBillingDetails(tx, clock, providerId, closed, await lastSignedSheet(tx, id));
+  return closed;
+}
+
 /**
  * 完工：處理中的工單，且最後一版服務單已簽收；沒簽收就必須記錄未簽收理由（規格「工單狀態」）。
  * 檢查、用料、工時都由資料庫保證指定了設備（t020_01 的 equipment_id NOT NULL），所以這裡不必再檢。
@@ -115,7 +123,7 @@ export function completeWorkOrder(deps: Deps, actor: LifecycleActor, id: string,
       before: { status: current.status },
       after: { status: 'completed', unsignedReason: reason },
     });
-    return viewOf(tx, id);
+    return closeWithBilling(tx, deps.clock, actor.providerId, id);
   });
 }
 
@@ -133,7 +141,7 @@ export function cancelWorkOrder(deps: Deps, actor: LifecycleActor, id: string, r
       before: { status: current.status },
       after: { status: 'cancelled', reason },
     });
-    return viewOf(tx, id);
+    return closeWithBilling(tx, deps.clock, actor.providerId, id);
   });
 }
 
