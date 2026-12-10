@@ -1,0 +1,78 @@
+# 巡機簿本機環境：docker compose up -d --build
+# 埠一律只綁 127.0.0.1，且避開常見埠；撞埠時用環境變數（或 .env）改。
+name: equiplog
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: equiplog
+      POSTGRES_PASSWORD: ${PG_ADMIN_PASSWORD:-equiplog_dev}
+      POSTGRES_DB: equiplog
+    ports:
+      - "127.0.0.1:${PG_PORT:-55432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U equiplog -d equiplog"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  # MinIO 官方映像已不再發布到 Docker Hub / quay；用 bitnamilegacy 的最後一版（2025.5.24），
+  # 它內建 mc，並以 MINIO_DEFAULT_BUCKETS 在啟動時建桶。
+  minio:
+    image: bitnamilegacy/minio:2025.5.24
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-equiplog}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-equiplog_dev_secret}
+      MINIO_DEFAULT_BUCKETS: ${S3_BUCKET:-equiplog}
+    ports:
+      - "127.0.0.1:${MINIO_PORT:-59000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-59001}:9001"
+    volumes:
+      - miniodata:/bitnami/minio/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:9000/minio/health/live"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      NODE_ENV: development
+      PORT: "3000"
+      DATABASE_ADMIN_URL: postgres://equiplog:${PG_ADMIN_PASSWORD:-equiplog_dev}@postgres:5432/equiplog
+      DATABASE_URL: postgres://equiplog_app:${APP_DB_PASSWORD:-equiplog_app_dev}@postgres:5432/equiplog
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-equiplog_app_dev}
+      S3_ENDPOINT: http://minio:9000
+      # 簽名網址給瀏覽器用，要寫成瀏覽器連得到的位址（簽名涵蓋主機名）。
+      S3_PUBLIC_ENDPOINT: http://127.0.0.1:${MINIO_PORT:-59000}
+      S3_BUCKET: ${S3_BUCKET:-equiplog}
+      S3_ACCESS_KEY: ${MINIO_ROOT_USER:-equiplog}
+      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-equiplog_dev_secret}
+    ports:
+      - "127.0.0.1:${API_PORT:-58080}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      API_PROXY_TARGET: http://api:3000
+    ports:
+      - "127.0.0.1:${WEB_PORT:-55173}:5173"
+    depends_on:
+      - api
+
+volumes:
+  pgdata:
+  miniodata:
